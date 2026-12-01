@@ -1,0 +1,30 @@
+{
+  "name": "invitatie-andreea-si-andrei",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Invitatie digitala de lux la cununia Andreei si a lui Andrei - 29 Mai 2027, The President Salon Florenza",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start": "node server/local-server.mjs",
+    "start:prod": "npm run build && node server/local-server.mjs",
+    "test:backend": "node scripts/test-backend.mjs",
+    "generate:music": "node scripts/generate-music.mjs"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "framer-motion": "^12.4.7",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.8",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.8",
+    "vite": "^6.1.1"
+  }
+}
