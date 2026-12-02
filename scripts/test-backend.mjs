@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createLocalServer } from '../server/local-server.mjs';
+import { createNetlifyBlobsStorage, handleApiRequest } from '../functions/_lib/backend.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'invitatie-test-'));
 const testDbPath = path.join(tmpDir, 'test.sqlite');
@@ -156,9 +157,124 @@ try {
   ).json();
   assert.equal(dashAfterDel.stats.acceptedResponses, 0);
 
-  console.log('ALL BACKEND TESTS PASSED!');
+  console.log('ALL SQLITE SERVER TESTS PASSED!');
 } finally {
   server.close();
   sqlite.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+// 12. Verify Netlify Blobs storage + Netlify handler path normalization end-to-end
+function createInMemoryBlobStore() {
+  const map = new Map();
+  return {
+    async get(key, opts) {
+      if (!map.has(key)) return null;
+      const raw = map.get(key);
+      return opts?.type === 'json' ? JSON.parse(raw) : raw;
+    },
+    async setJSON(key, value, opts) {
+      if (opts?.onlyIfNew && map.has(key)) {
+        return { modified: false };
+      }
+      map.set(key, JSON.stringify(value));
+      return { modified: true, etag: 'test' };
+    },
+    async delete(key) {
+      map.delete(key);
+    },
+    async *list({ prefix = '' } = {}) {
+      const blobs = [];
+      for (const key of map.keys()) {
+        if (key.startsWith(prefix)) blobs.push({ key, etag: 'test' });
+      }
+      yield { blobs, directories: [] };
+    },
+  };
+}
+
+{
+  const storage = createNetlifyBlobsStorage(createInMemoryBlobStore());
+  const runNetlifyReq = (urlPath, init = {}) =>
+    handleApiRequest({
+      request: new Request(`https://andreeaandreicununie.netlify.app${urlPath}`, init),
+      storage,
+      env,
+    });
+
+  // Unauthenticated admin blocked
+  assert.equal((await runNetlifyReq('/api/admin/dashboard')).status, 401);
+
+  // Visit via /.netlify/functions/api rewrite & standard /api path
+  assert.equal(
+    (
+      await runNetlifyReq('/.netlify/functions/api/visit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visitorId: 'nf_visitor_111111111111111111', path: '/' }),
+      })
+    ).status,
+    200
+  );
+
+  // Submit Accepted + Declined RSVPs via Netlify Blobs
+  const acc = await runNetlifyReq('/api/rsvp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      status: 'accepted',
+      fullName: 'Dumitrescu Elena',
+      hasCompanion: true,
+      companionName: 'Dumitrescu Vlad',
+      hasChildren: true,
+      childrenAges: ['4 ani'],
+      wantsChildMenu: true,
+    }),
+  });
+  assert.equal(acc.status, 201);
+  const accBody = await acc.json();
+  assert.ok(accBody.id);
+
+  assert.equal(
+    (
+      await runNetlifyReq('/api/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'declined', fullName: 'Radu Mihai' }),
+      })
+    ).status,
+    201
+  );
+
+  // Login and check dashboard + delete
+  const loginRes = await runNetlifyReq('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'andreea.andrei', password: 'TestPassword2027!' }),
+  });
+  assert.equal(loginRes.status, 200);
+  const nfCookie = loginRes.headers.get('set-cookie').split(';')[0];
+
+  const dash = await (
+    await runNetlifyReq('/api/admin/dashboard', { headers: { Cookie: nfCookie } })
+  ).json();
+  assert.equal(dash.stats.uniqueVisitors, 1);
+  assert.equal(dash.stats.totalVisits, 1);
+  assert.equal(dash.stats.acceptedResponses, 1);
+  assert.equal(dash.stats.declinedResponses, 1);
+  assert.equal(dash.stats.acceptedAdults, 2);
+  assert.equal(dash.stats.totalChildren, 1);
+  assert.equal(dash.stats.childMenuRequests, 1);
+
+  assert.equal(
+    (
+      await runNetlifyReq(`/api/admin/rsvp/${accBody.id}`, {
+        method: 'DELETE',
+        headers: { Cookie: nfCookie },
+      })
+    ).status,
+    200
+  );
+
+  console.log('ALL NETLIFY BLOBS TESTS PASSED!');
 }

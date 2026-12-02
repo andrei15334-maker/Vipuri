@@ -1,6 +1,8 @@
 /**
- * Shared backend core for both Node 24 local server (node:sqlite)
- * and Cloudflare Pages Functions (Cloudflare D1).
+ * Shared backend core for:
+ * - Node 24 local server (node:sqlite)
+ * - Netlify Functions v2 (Netlify Blobs zero-config OR Neon/Supabase Postgres)
+ * - Cloudflare Pages Functions (Cloudflare D1)
  * Uses Web Crypto API exclusively for 100% cross-runtime compatibility.
  */
 
@@ -192,7 +194,13 @@ function makeSessionCookie(token, isHttps, maxAge = SESSION_TTL_SECONDS) {
 }
 
 export async function ensureSchemaAndAdmin(db, env) {
+  if (db?.isStorageAdapter) {
+    return db.init(env);
+  }
   if (initializedDbs.has(db)) return;
+
+  const isPg = db?.dialect === 'postgres';
+  const autoId = isPg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
 
   const ddlStatements = [
     `CREATE TABLE IF NOT EXISTS visitors (
@@ -203,7 +211,7 @@ export async function ensureSchemaAndAdmin(db, env) {
       user_agent TEXT
     )`,
     `CREATE TABLE IF NOT EXISTS visit_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoId},
       visitor_id TEXT NOT NULL,
       visited_at TEXT NOT NULL,
       path TEXT NOT NULL DEFAULT '/'
@@ -211,7 +219,7 @@ export async function ensureSchemaAndAdmin(db, env) {
     `CREATE INDEX IF NOT EXISTS idx_visit_logs_visited_at ON visit_logs(visited_at)`,
     `CREATE INDEX IF NOT EXISTS idx_visit_logs_visitor_id ON visit_logs(visitor_id)`,
     `CREATE TABLE IF NOT EXISTS rsvps (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoId},
       status TEXT NOT NULL CHECK(status IN ('accepted', 'declined')),
       full_name TEXT NOT NULL,
       has_companion INTEGER NOT NULL DEFAULT 0,
@@ -226,7 +234,7 @@ export async function ensureSchemaAndAdmin(db, env) {
     `CREATE INDEX IF NOT EXISTS idx_rsvps_status ON rsvps(status)`,
     `CREATE INDEX IF NOT EXISTS idx_rsvps_created_at ON rsvps(created_at DESC)`,
     `CREATE TABLE IF NOT EXISTS admin_users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoId},
       username TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
       display_name TEXT NOT NULL,
@@ -335,6 +343,9 @@ function csvEscape(val) {
 }
 
 export async function getDashboardSnapshot(db) {
+  if (db?.isStorageAdapter) {
+    return db.getDashboardData();
+  }
   const uniqueRow = await db.first('SELECT COUNT(*) AS cnt FROM visitors');
   const hitsRow = await db.first('SELECT COUNT(*) AS cnt FROM visit_logs');
   const rsvpRows = await db.all(
@@ -400,13 +411,262 @@ export async function getDashboardSnapshot(db) {
   };
 }
 
-export async function handleApiRequest({ request, db, env, onDataChange }) {
+function buildSnapshotFromItems(uniqueVisitors, totalVisits, rsvpItems) {
+  const acceptedList = [];
+  const declinedList = [];
+  let acceptedAdults = 0;
+  let companionsCount = 0;
+  let totalChildren = 0;
+  let childMenuRequests = 0;
+
+  const sorted = [...rsvpItems].sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
+
+  for (const raw of sorted) {
+    const item = {
+      id: raw.id,
+      status: raw.status,
+      fullName: raw.fullName,
+      hasCompanion: Boolean(raw.hasCompanion),
+      companionName: raw.companionName || null,
+      hasChildren: Boolean(raw.hasChildren),
+      childrenCount: Number(raw.childrenCount) || 0,
+      childrenAges: Array.isArray(raw.childrenAges) ? raw.childrenAges : [],
+      wantsChildMenu: Boolean(raw.wantsChildMenu),
+      createdAt: raw.createdAt,
+    };
+
+    if (item.status === 'accepted') {
+      acceptedList.push(item);
+      acceptedAdults += 1 + (item.hasCompanion ? 1 : 0);
+      if (item.hasCompanion) companionsCount += 1;
+      totalChildren += item.childrenCount;
+      if (item.wantsChildMenu) childMenuRequests += 1;
+    } else {
+      declinedList.push({
+        id: item.id,
+        status: 'declined',
+        fullName: item.fullName,
+        createdAt: item.createdAt,
+      });
+    }
+  }
+
+  return {
+    stats: {
+      uniqueVisitors: Number(uniqueVisitors || 0),
+      totalVisits: Number(totalVisits || 0),
+      acceptedResponses: acceptedList.length,
+      declinedResponses: declinedList.length,
+      acceptedAdults,
+      companionsCount,
+      totalChildren,
+      childMenuRequests,
+      totalAttendingPeople: acceptedAdults + totalChildren,
+    },
+    acceptedList,
+    declinedList,
+    serverTime: new Date().toISOString(),
+  };
+}
+
+async function listAllBlobKeys(blobStore, prefix) {
+  const keys = [];
+  for await (const page of blobStore.list({ prefix, paginate: true })) {
+    for (const b of page?.blobs || []) {
+      keys.push(b.key);
+    }
+  }
+  return keys;
+}
+
+async function readBlobsBatched(blobStore, keys, batchSize = 25) {
+  const results = [];
+  for (let i = 0; i < keys.length; i += batchSize) {
+    const chunk = keys.slice(i, i + batchSize);
+    const docs = await Promise.all(
+      chunk.map((key) => blobStore.get(key, { type: 'json' }).catch(() => null))
+    );
+    for (const d of docs) {
+      if (d) results.push(d);
+    }
+  }
+  return results;
+}
+
+export function createNetlifyBlobsStorage(blobStore) {
+  return {
+    isStorageAdapter: true,
+    async init(env) {
+      const existingAdmins = await listAllBlobKeys(blobStore, 'admin_users/');
+      if (existingAdmins.length === 0) {
+        const username = (env?.ADMIN_USERNAME || 'andreea.andrei').trim().toLowerCase();
+        const initialPassword = env?.ADMIN_PASSWORD || 'Cununie2027!';
+        const passwordHash = env?.ADMIN_PASSWORD_HASH || (await hashPassword(initialPassword));
+        await blobStore.setJSON(
+          `admin_users/${username}`,
+          {
+            id: username,
+            username,
+            password_hash: passwordHash,
+            display_name: 'Andreea & Andrei',
+            created_at: new Date().toISOString(),
+          },
+          { onlyIfNew: true }
+        );
+      }
+    },
+    async recordVisit({ visitorId, userAgent, now }) {
+      const key = `visitors/${visitorId}`;
+      const existing = await blobStore.get(key, { type: 'json' }).catch(() => null);
+      await blobStore.setJSON(key, {
+        visitor_id: visitorId,
+        first_seen_at: existing?.first_seen_at || now,
+        last_seen_at: now,
+        visit_count: Number(existing?.visit_count || 0) + 1,
+        user_agent: userAgent || existing?.user_agent || '',
+      });
+    },
+    async insertRsvp({
+      status,
+      fullName,
+      hasCompanion,
+      companionName,
+      hasChildren,
+      childrenCount,
+      childrenAges,
+      wantsChildMenu,
+      visitorId,
+      now,
+    }) {
+      const suffix = crypto.randomUUID().replace(/-/g, '').slice(0, 10);
+      const id = `${Date.now()}_${suffix}`;
+      await blobStore.setJSON(`rsvps/${id}`, {
+        id,
+        status,
+        fullName,
+        hasCompanion: Boolean(hasCompanion),
+        companionName: companionName || null,
+        hasChildren: Boolean(hasChildren),
+        childrenCount: Number(childrenCount) || 0,
+        childrenAges: Array.isArray(childrenAges) ? childrenAges : [],
+        wantsChildMenu: Boolean(wantsChildMenu),
+        visitorId: visitorId || null,
+        createdAt: now,
+      });
+      return id;
+    },
+    async deleteRsvp(id) {
+      await blobStore.delete(`rsvps/${id}`);
+    },
+    async findAdminByUsername(username) {
+      return blobStore.get(`admin_users/${username}`, { type: 'json' }).catch(() => null);
+    },
+    async updateAdminPasswordHash(id, newHash) {
+      const key = `admin_users/${id}`;
+      const existing = await blobStore.get(key, { type: 'json' });
+      if (!existing) return;
+      await blobStore.setJSON(key, { ...existing, password_hash: newHash });
+    },
+    async getDashboardData() {
+      const [visitorKeys, rsvpKeys] = await Promise.all([
+        listAllBlobKeys(blobStore, 'visitors/'),
+        listAllBlobKeys(blobStore, 'rsvps/'),
+      ]);
+      const [visitorDocs, rsvpDocs] = await Promise.all([
+        readBlobsBatched(blobStore, visitorKeys),
+        readBlobsBatched(blobStore, rsvpKeys),
+      ]);
+      const totalVisits = visitorDocs.reduce(
+        (sum, v) => sum + (Number(v.visit_count) || 1),
+        0
+      );
+      return buildSnapshotFromItems(visitorDocs.length, totalVisits, rsvpDocs);
+    },
+  };
+}
+
+function wrapSqlDbAsStorage(db) {
+  return {
+    isStorageAdapter: true,
+    init: (env) => ensureSchemaAndAdmin(db, env),
+    async recordVisit({ visitorId, visitPath, userAgent, now }) {
+      await db.run(
+        `INSERT INTO visitors (visitor_id, first_seen_at, last_seen_at, visit_count, user_agent)
+         VALUES (?, ?, ?, 1, ?)
+         ON CONFLICT(visitor_id) DO UPDATE SET
+           last_seen_at = excluded.last_seen_at,
+           visit_count = visitors.visit_count + 1,
+           user_agent = COALESCE(NULLIF(excluded.user_agent, ''), visitors.user_agent)`,
+        [visitorId, now, now, userAgent]
+      );
+      await db.run(
+        'INSERT INTO visit_logs (visitor_id, visited_at, path) VALUES (?, ?, ?)',
+        [visitorId, now, visitPath]
+      );
+    },
+    async insertRsvp({
+      status,
+      fullName,
+      hasCompanion,
+      companionName,
+      hasChildren,
+      childrenCount,
+      childrenAges,
+      wantsChildMenu,
+      visitorId,
+      now,
+    }) {
+      const isPg = db?.dialect === 'postgres';
+      const sql = `INSERT INTO rsvps (
+        status, full_name, has_companion, companion_name,
+        has_children, children_count, children_ages_json,
+        wants_child_menu, visitor_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)${isPg ? ' RETURNING id' : ''}`;
+      const res = await db.run(sql, [
+        status,
+        fullName,
+        hasCompanion,
+        companionName,
+        hasChildren,
+        childrenCount,
+        JSON.stringify(childrenAges),
+        wantsChildMenu,
+        visitorId,
+        now,
+      ]);
+      return res?.lastInsertRowid ?? null;
+    },
+    async deleteRsvp(rawId) {
+      const id = Number(rawId);
+      if (!Number.isFinite(id)) return;
+      await db.run('DELETE FROM rsvps WHERE id = ?', [id]);
+    },
+    async findAdminByUsername(username) {
+      return db.first(
+        'SELECT id, username, password_hash, display_name FROM admin_users WHERE username = ?',
+        [username]
+      );
+    },
+    async updateAdminPasswordHash(id, newHash) {
+      await db.run('UPDATE admin_users SET password_hash = ? WHERE id = ?', [newHash, id]);
+    },
+    getDashboardData: () => getDashboardSnapshot(db),
+  };
+}
+
+export async function handleApiRequest({ request, db, storage, env, onDataChange }) {
   const url = new URL(request.url);
-  const path = url.pathname;
+  const rawPath = url.pathname;
+  const path = rawPath.startsWith('/.netlify/functions/api')
+    ? '/api' + rawPath.slice('/.netlify/functions/api'.length)
+    : rawPath;
   const method = request.method.toUpperCase();
   const isHttps = url.protocol === 'https:' || request.headers.get('x-forwarded-proto') === 'https';
 
-  await ensureSchemaAndAdmin(db, env);
+  const store = storage || wrapSqlDbAsStorage(db);
+  await store.init(env);
 
   // Health check
   if (path === '/api/health' && method === 'GET') {
@@ -430,20 +690,7 @@ export async function handleApiRequest({ request, db, env, onDataChange }) {
     const userAgent = sanitizeText(request.headers.get('user-agent') || '', 240);
     const now = new Date().toISOString();
 
-    await db.run(
-      `INSERT INTO visitors (visitor_id, first_seen_at, last_seen_at, visit_count, user_agent)
-       VALUES (?, ?, ?, 1, ?)
-       ON CONFLICT(visitor_id) DO UPDATE SET
-         last_seen_at = excluded.last_seen_at,
-         visit_count = visitors.visit_count + 1,
-         user_agent = COALESCE(NULLIF(excluded.user_agent, ''), visitors.user_agent)`,
-      [visitorId, now, now, userAgent]
-    );
-
-    await db.run(
-      'INSERT INTO visit_logs (visitor_id, visited_at, path) VALUES (?, ?, ?)',
-      [visitorId, now, visitPath]
-    );
+    await store.recordVisit({ visitorId, visitPath, userAgent, now });
 
     if (onDataChange) onDataChange({ type: 'visit', at: now });
     return jsonResponse({ ok: true, visitorId });
@@ -504,31 +751,24 @@ export async function handleApiRequest({ request, db, env, onDataChange }) {
     const visitorId = sanitizeText(body?.visitorId || '', 80) || null;
     const now = new Date().toISOString();
 
-    const insertRes = await db.run(
-      `INSERT INTO rsvps (
-        status, full_name, has_companion, companion_name,
-        has_children, children_count, children_ages_json,
-        wants_child_menu, visitor_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        status,
-        fullName,
-        hasCompanion,
-        companionName,
-        hasChildren,
-        childrenCount,
-        JSON.stringify(childrenAges),
-        wantsChildMenu,
-        visitorId,
-        now,
-      ]
-    );
+    const insertedId = await store.insertRsvp({
+      status,
+      fullName,
+      hasCompanion,
+      companionName,
+      hasChildren,
+      childrenCount,
+      childrenAges,
+      wantsChildMenu,
+      visitorId,
+      now,
+    });
 
     if (onDataChange) onDataChange({ type: 'rsvp', status, at: now });
     return jsonResponse(
       {
         ok: true,
-        id: insertRes?.lastInsertRowid ?? null,
+        id: insertedId,
         status,
         createdAt: now,
       },
@@ -540,6 +780,7 @@ export async function handleApiRequest({ request, db, env, onDataChange }) {
   if (path === '/api/auth/login' && method === 'POST') {
     const clientIp =
       request.headers.get('cf-connecting-ip') ||
+      request.headers.get('x-nf-client-connection-ip') ||
       request.headers.get('x-forwarded-for') ||
       'local';
 
@@ -564,10 +805,7 @@ export async function handleApiRequest({ request, db, env, onDataChange }) {
       return jsonResponse({ error: 'Introdu utilizatorul și parola.' }, 400);
     }
 
-    const userRow = await db.first(
-      'SELECT id, username, password_hash, display_name FROM admin_users WHERE username = ?',
-      [username]
-    );
+    const userRow = await store.findAdminByUsername(username);
 
     const isValid = userRow ? await verifyPassword(password, userRow.password_hash) : false;
     if (!isValid) {
@@ -631,7 +869,7 @@ export async function handleApiRequest({ request, db, env, onDataChange }) {
     }
 
     if (path === '/api/admin/dashboard' && method === 'GET') {
-      const snapshot = await getDashboardSnapshot(db);
+      const snapshot = await store.getDashboardData();
       return jsonResponse(snapshot);
     }
 
@@ -648,21 +886,18 @@ export async function handleApiRequest({ request, db, env, onDataChange }) {
         return jsonResponse({ error: 'Parola nouă trebuie să aibă cel puțin 8 caractere.' }, 400);
       }
 
-      const userRow = await db.first(
-        'SELECT id, password_hash FROM admin_users WHERE username = ?',
-        [user.username]
-      );
+      const userRow = await store.findAdminByUsername(user.username);
       if (!userRow || !(await verifyPassword(currentPassword, userRow.password_hash))) {
         return jsonResponse({ error: 'Parola actuală este incorectă.' }, 400);
       }
 
       const newHash = await hashPassword(newPassword);
-      await db.run('UPDATE admin_users SET password_hash = ? WHERE id = ?', [newHash, userRow.id]);
+      await store.updateAdminPasswordHash(userRow.id, newHash);
       return jsonResponse({ ok: true });
     }
 
     if (path === '/api/admin/export.csv' && method === 'GET') {
-      const snapshot = await getDashboardSnapshot(db);
+      const snapshot = await store.getDashboardData();
       const headers = [
         'Status',
         'Nume și prenume',
@@ -713,10 +948,10 @@ export async function handleApiRequest({ request, db, env, onDataChange }) {
       });
     }
 
-    const deleteMatch = path.match(/^\/api\/admin\/rsvp\/(\d+)$/);
+    const deleteMatch = path.match(/^\/api\/admin\/rsvp\/([a-zA-Z0-9_-]+)$/);
     if (deleteMatch && method === 'DELETE') {
-      const id = Number(deleteMatch[1]);
-      await db.run('DELETE FROM rsvps WHERE id = ?', [id]);
+      const id = deleteMatch[1];
+      await store.deleteRsvp(id);
       if (onDataChange) onDataChange({ type: 'delete', id, at: new Date().toISOString() });
       return jsonResponse({ ok: true });
     }

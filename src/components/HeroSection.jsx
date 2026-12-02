@@ -66,10 +66,13 @@ export default function HeroSection({ onOpenPrincipalPhoto }) {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.55, duration: 0.7 }}
-            className="relative z-10 mt-3 mb-8 space-y-1"
+            className="relative z-10 mt-3 mb-8 space-y-1.5"
           >
             <p className="font-display text-sm sm:text-base tracking-[0.32em] text-[#8f6b20] font-semibold">
               {EVENT_CONFIG.dateLabel}
+            </p>
+            <p className="font-sans text-[11px] sm:text-xs tracking-[0.16em] uppercase text-[#6e5a47] font-medium">
+              17:00 Ceremonia de Cununie • 19:00 Petrecerea
             </p>
             <p className="font-sans text-[11px] sm:text-xs tracking-[0.18em] uppercase text-[#7c6b5a]">
               {EVENT_CONFIG.venue.name} • {EVENT_CONFIG.venue.area}

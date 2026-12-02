@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Music, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { EVENT_CONFIG } from '../lib/eventConfig';
 import { FloralCorner, GoldWaxSeal } from './FloralElements';
 
@@ -106,11 +106,6 @@ export default function OpeningGate({ isOpen, onOpen }) {
               <Sparkles className="w-4 h-4" strokeWidth={1.6} />
               <span>Deschide Invitația</span>
             </button>
-
-            <p className="mt-4 flex items-center justify-center gap-1.5 font-sans text-[11px] text-[#8a7560]">
-              <Music className="w-3.5 h-3.5 text-[#c9a84c]" strokeWidth={1.6} />
-              <span>Muzica romantică va porni la deschidere</span>
-            </p>
           </motion.div>
         </motion.div>
       )}

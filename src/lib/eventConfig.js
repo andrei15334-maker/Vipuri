@@ -3,9 +3,23 @@ export const EVENT_CONFIG = {
   coupleDisplayUppercase: 'ANDREEA & ANDREI',
   monogram: 'A & A',
   dateLabel: '29 MAI 2027',
-  dateSubtitle: 'Sâmbătă, 29 Mai 2027',
-  // Start of 29 May 2027 in Bucharest (UTC+3 summer time)
-  targetIsoDate: '2027-05-29T00:00:00+03:00',
+  dateSubtitle: 'Sâmbătă, 29 Mai 2027 • Ora 17:00',
+  // Start of Ceremony on 29 May 2027 at 17:00 in Bucharest (UTC+3 summer time)
+  targetIsoDate: '2027-05-29T17:00:00+03:00',
+  schedule: [
+    {
+      id: 'ceremonia',
+      time: '17:00',
+      title: 'Ceremonia de Cununie',
+      subtitle: 'Începerea ceremoniei și jurămintele noastre',
+    },
+    {
+      id: 'petrecerea',
+      time: '19:00',
+      title: 'Petrecerea',
+      subtitle: 'Cină festivă, muzică și dans la Salon Florenza',
+    },
+  ],
   openingQuote:
     'Cu bucurie în suflet, vă invităm să ne fiți alături în cea mai specială zi din viața noastră!',
   closingQuote:

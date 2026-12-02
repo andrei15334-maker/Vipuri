@@ -6,6 +6,7 @@ import ParticleCanvas from './components/ParticleCanvas';
 import TopBar from './components/TopBar';
 import OpeningGate from './components/OpeningGate';
 import HeroSection from './components/HeroSection';
+import ScheduleSection from './components/ScheduleSection';
 import CountdownSection from './components/CountdownSection';
 import GallerySection from './components/GallerySection';
 import LocationSection from './components/LocationSection';
@@ -139,6 +140,7 @@ export default function App() {
       ) : (
         <main className="relative z-10">
           <HeroSection onOpenPrincipalPhoto={() => setActivePhotoIndex(0)} />
+          <ScheduleSection />
           <CountdownSection />
           <GallerySection
             activeIndex={activePhotoIndex}

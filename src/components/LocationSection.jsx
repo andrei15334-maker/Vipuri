@@ -40,6 +40,9 @@ export default function LocationSection() {
             </div>
             <p className="font-serif text-xl text-[#5a4a38]">{venue.area}</p>
             <p className="font-sans text-xs text-[#7c6b5a]">{venue.address}</p>
+            <p className="pt-1 font-sans text-xs tracking-[0.12em] uppercase text-[#8f6b20] font-medium">
+              29 Mai 2027 • 17:00 Ceremonia • 19:00 Petrecerea
+            </p>
           </div>
 
           {/* Interactive Google Maps */}
