@@ -7,9 +7,11 @@ import { FloralBottom, FloralCorner, FloralTop } from './FloralElements';
 
 export default function RsvpSection() {
   const [choice, setChoice] = useState(null); // 'accepted' | 'declined' | null
-  const [fullName, setFullName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [firstName, setFirstName] = useState('');
   const [hasCompanion, setHasCompanion] = useState(false);
-  const [companionName, setCompanionName] = useState('');
+  const [companionLastName, setCompanionLastName] = useState('');
+  const [companionFirstName, setCompanionFirstName] = useState('');
   const [hasChildren, setHasChildren] = useState(false);
   const [childrenAges, setChildrenAges] = useState(['3 ani']);
   const [wantsChildMenu, setWantsChildMenu] = useState(false);
@@ -17,6 +19,7 @@ export default function RsvpSection() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [submittedStatus, setSubmittedStatus] = useState(null); // 'accepted' | 'declined' | null
+  const [submittedFullName, setSubmittedFullName] = useState('');
 
   function handleSelectChoice(nextChoice) {
     setChoice(nextChoice);
@@ -61,29 +64,39 @@ export default function RsvpSection() {
     e.preventDefault();
     setError('');
 
-    const trimmedName = fullName.trim();
-    if (trimmedName.length < 2) {
-      setError('Te rugăm să introduci numele și prenumele.');
+    const ln = lastName.trim();
+    const fn = firstName.trim();
+    if (ln.length < 2 || fn.length < 2) {
+      setError('Te rugăm să introduci atât Numele de familie, cât și Prenumele.');
       return;
     }
 
-    if (choice === 'accepted' && hasCompanion && companionName.trim().length < 2) {
-      setError('Te rugăm să introduci numele persoanei însoțitoare.');
-      return;
+    const fullName = `${ln} ${fn}`;
+    let companionFull = '';
+
+    if (choice === 'accepted' && hasCompanion) {
+      const cln = companionLastName.trim();
+      const cfn = companionFirstName.trim();
+      if (cln.length < 2 || cfn.length < 2) {
+        setError('Te rugăm să introduci Numele și Prenumele persoanei însoțitoare.');
+        return;
+      }
+      companionFull = `${cln} ${cfn}`;
     }
 
     setSubmitting(true);
     try {
       await submitRsvp({
         status: choice,
-        fullName: trimmedName,
+        fullName,
         hasCompanion: choice === 'accepted' ? hasCompanion : false,
-        companionName: choice === 'accepted' && hasCompanion ? companionName.trim() : '',
+        companionName: choice === 'accepted' && hasCompanion ? companionFull : '',
         hasChildren: choice === 'accepted' ? hasChildren : false,
         childrenAges: choice === 'accepted' && hasChildren ? childrenAges : [],
         wantsChildMenu: choice === 'accepted' ? wantsChildMenu : false,
       });
 
+      setSubmittedFullName(fullName);
       setSubmittedStatus(choice);
     } catch (err) {
       setError(err.message || 'A apărut o eroare. Te rugăm să încerci din nou.');
@@ -95,9 +108,12 @@ export default function RsvpSection() {
   function handleResetForAnotherGuest() {
     setChoice(null);
     setSubmittedStatus(null);
-    setFullName('');
+    setSubmittedFullName('');
+    setLastName('');
+    setFirstName('');
     setHasCompanion(false);
-    setCompanionName('');
+    setCompanionLastName('');
+    setCompanionFirstName('');
     setHasChildren(false);
     setChildrenAges(['3 ani']);
     setWantsChildMenu(false);
@@ -162,7 +178,8 @@ export default function RsvpSection() {
                 </p>
 
                 <p className="mt-3 font-sans text-xs text-[#7c6b5a]">
-                  Răspuns înregistrat pentru <strong className="text-[#4a3b2c]">{fullName}</strong>.
+                  Răspuns înregistrat pentru{' '}
+                  <strong className="text-[#4a3b2c]">{submittedFullName}</strong>.
                 </p>
 
                 <button
@@ -216,23 +233,43 @@ export default function RsvpSection() {
                       onSubmit={handleSubmit}
                       className="mt-7 text-left rounded-xl border border-[#c9a84c]/40 bg-[#fffdf9]/95 p-5 sm:p-7 shadow-sm space-y-5 overflow-hidden"
                     >
-                      <div>
-                        <label
-                          htmlFor="rsvp-accept-name"
-                          className="block font-sans text-xs font-medium uppercase tracking-[0.12em] text-[#5a4a38] mb-2"
-                        >
-                          Nume și prenume <span className="text-[#b5483a]">*</span>
-                        </label>
-                        <input
-                          id="rsvp-accept-name"
-                          type="text"
-                          required
-                          value={fullName}
-                          onChange={(e) => setFullName(e.target.value)}
-                          placeholder="Ex: Popescu Maria"
-                          className="rsvp-input"
-                          autoComplete="name"
-                        />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                          <label
+                            htmlFor="rsvp-accept-lastname"
+                            className="block font-sans text-xs font-medium uppercase tracking-[0.12em] text-[#5a4a38] mb-2"
+                          >
+                            Nume (Familia) <span className="text-[#b5483a]">*</span>
+                          </label>
+                          <input
+                            id="rsvp-accept-lastname"
+                            type="text"
+                            required
+                            value={lastName}
+                            onChange={(e) => setLastName(e.target.value)}
+                            placeholder="Ex: Popescu"
+                            className="rsvp-input"
+                            autoComplete="family-name"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="rsvp-accept-firstname"
+                            className="block font-sans text-xs font-medium uppercase tracking-[0.12em] text-[#5a4a38] mb-2"
+                          >
+                            Prenume <span className="text-[#b5483a]">*</span>
+                          </label>
+                          <input
+                            id="rsvp-accept-firstname"
+                            type="text"
+                            required
+                            value={firstName}
+                            onChange={(e) => setFirstName(e.target.value)}
+                            placeholder="Ex: Maria"
+                            className="rsvp-input"
+                            autoComplete="given-name"
+                          />
+                        </div>
                       </div>
 
                       {/* Companion checkbox */}
@@ -257,23 +294,41 @@ export default function RsvpSection() {
                               exit={{ opacity: 0, height: 0 }}
                               className="overflow-hidden"
                             >
-                              <div className="pt-3">
-                                <label
-                                  htmlFor="rsvp-companion-name"
-                                  className="block font-sans text-xs font-medium uppercase tracking-[0.12em] text-[#5a4a38] mb-2"
-                                >
-                                  Numele persoanei însoțitoare{' '}
-                                  <span className="text-[#b5483a]">*</span>
-                                </label>
-                                <input
-                                  id="rsvp-companion-name"
-                                  type="text"
-                                  required={hasCompanion}
-                                  value={companionName}
-                                  onChange={(e) => setCompanionName(e.target.value)}
-                                  placeholder="Ex: Popescu Alexandru"
-                                  className="rsvp-input"
-                                />
+                              <div className="pt-3 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                <div>
+                                  <label
+                                    htmlFor="rsvp-companion-lastname"
+                                    className="block font-sans text-xs font-medium uppercase tracking-[0.12em] text-[#5a4a38] mb-2"
+                                  >
+                                    Nume însoțitor <span className="text-[#b5483a]">*</span>
+                                  </label>
+                                  <input
+                                    id="rsvp-companion-lastname"
+                                    type="text"
+                                    required={hasCompanion}
+                                    value={companionLastName}
+                                    onChange={(e) => setCompanionLastName(e.target.value)}
+                                    placeholder="Ex: Popescu"
+                                    className="rsvp-input"
+                                  />
+                                </div>
+                                <div>
+                                  <label
+                                    htmlFor="rsvp-companion-firstname"
+                                    className="block font-sans text-xs font-medium uppercase tracking-[0.12em] text-[#5a4a38] mb-2"
+                                  >
+                                    Prenume însoțitor <span className="text-[#b5483a]">*</span>
+                                  </label>
+                                  <input
+                                    id="rsvp-companion-firstname"
+                                    type="text"
+                                    required={hasCompanion}
+                                    value={companionFirstName}
+                                    onChange={(e) => setCompanionFirstName(e.target.value)}
+                                    placeholder="Ex: Alexandru"
+                                    className="rsvp-input"
+                                  />
+                                </div>
                               </div>
                             </motion.div>
                           )}
@@ -409,23 +464,43 @@ export default function RsvpSection() {
                         „Ne pare rău că nu vei putea fi alături de noi. Îți mulțumim că ne-ai anunțat și sperăm să ne revedem cu drag!”
                       </p>
 
-                      <div>
-                        <label
-                          htmlFor="rsvp-decline-name"
-                          className="block font-sans text-xs font-medium uppercase tracking-[0.12em] text-[#5a4a38] mb-2"
-                        >
-                          Nume și prenume <span className="text-[#b5483a]">*</span>
-                        </label>
-                        <input
-                          id="rsvp-decline-name"
-                          type="text"
-                          required
-                          value={fullName}
-                          onChange={(e) => setFullName(e.target.value)}
-                          placeholder="Ex: Ionescu Andrei"
-                          className="rsvp-input"
-                          autoComplete="name"
-                        />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                          <label
+                            htmlFor="rsvp-decline-lastname"
+                            className="block font-sans text-xs font-medium uppercase tracking-[0.12em] text-[#5a4a38] mb-2"
+                          >
+                            Nume (Familia) <span className="text-[#b5483a]">*</span>
+                          </label>
+                          <input
+                            id="rsvp-decline-lastname"
+                            type="text"
+                            required
+                            value={lastName}
+                            onChange={(e) => setLastName(e.target.value)}
+                            placeholder="Ex: Ionescu"
+                            className="rsvp-input"
+                            autoComplete="family-name"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="rsvp-decline-firstname"
+                            className="block font-sans text-xs font-medium uppercase tracking-[0.12em] text-[#5a4a38] mb-2"
+                          >
+                            Prenume <span className="text-[#b5483a]">*</span>
+                          </label>
+                          <input
+                            id="rsvp-decline-firstname"
+                            type="text"
+                            required
+                            value={firstName}
+                            onChange={(e) => setFirstName(e.target.value)}
+                            placeholder="Ex: Ștefan"
+                            className="rsvp-input"
+                            autoComplete="given-name"
+                          />
+                        </div>
                       </div>
 
                       {error && (
