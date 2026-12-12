@@ -1,4 +1,4 @@
--- Schema bazei de date pentru Invitatia Digitala Andreea & Andrei (SQLite / Cloudflare D1)
+-- Schema bazei de date pentru Invitatia Digitala Andreea & Andrei (SQLite / Cloudflare D1 / Postgres)
 
 CREATE TABLE IF NOT EXISTS visitors (
   visitor_id TEXT PRIMARY KEY,
@@ -28,12 +28,21 @@ CREATE TABLE IF NOT EXISTS rsvps (
   children_count INTEGER NOT NULL DEFAULT 0,
   children_ages_json TEXT NOT NULL DEFAULT '[]',
   wants_child_menu INTEGER NOT NULL DEFAULT 0,
+  wants_vegan_menu INTEGER NOT NULL DEFAULT 0,
+  companion_wants_vegan_menu INTEGER NOT NULL DEFAULT 0,
+  child_wants_vegan_menu INTEGER NOT NULL DEFAULT 0,
+  has_allergies INTEGER NOT NULL DEFAULT 0,
+  allergies_text TEXT,
+  additional_notes TEXT,
+  client_ip TEXT,
   visitor_id TEXT,
   created_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_rsvps_status ON rsvps(status);
 CREATE INDEX IF NOT EXISTS idx_rsvps_created_at ON rsvps(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_rsvps_client_ip ON rsvps(client_ip);
+CREATE INDEX IF NOT EXISTS idx_rsvps_visitor_id ON rsvps(visitor_id);
 
 CREATE TABLE IF NOT EXISTS admin_users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -66,6 +66,8 @@ const MIME_TYPES = {
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.mp3': 'audio/mpeg',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
   '.wav': 'audio/wav',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
@@ -117,6 +119,9 @@ export function createLocalServer({
         } else if (value !== undefined) {
           headers.set(key, value);
         }
+      }
+      if (!headers.has('x-forwarded-for') && req.socket?.remoteAddress) {
+        headers.set('x-forwarded-for', req.socket.remoteAddress);
       }
 
       // Dedicated SSE endpoint for instant real-time local Dashboard updates
@@ -209,9 +214,9 @@ export function createLocalServer({
       const mime = MIME_TYPES[ext] || 'application/octet-stream';
       const stat = fs.statSync(filePath);
 
-      // Support HTTP Range requests for audio/mp3 seeking on iOS Safari & Chrome!
+      // Support HTTP Range requests for audio/video seeking on iOS Safari & Chrome!
       const range = req.headers.range;
-      if (range && ext === '.mp3') {
+      if (range && (ext === '.mp3' || ext === '.mp4' || ext === '.webm')) {
         const match = range.match(/bytes=(\d+)-(\d*)/);
         if (match) {
           const start = parseInt(match[1], 10);

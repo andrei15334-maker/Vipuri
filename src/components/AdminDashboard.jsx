@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Baby,
   CheckCircle2,
@@ -7,6 +8,7 @@ import {
   Eye,
   FileSpreadsheet,
   KeyRound,
+  Leaf,
   Loader2,
   LogOut,
   RefreshCw,
@@ -71,17 +73,31 @@ function StatCard({ icon: Icon, label, value, sub, accent = 'gold' }) {
   );
 }
 
+function MenuBadge({ isVegan }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium ${
+        isVegan
+          ? 'bg-[#e6f5eb] border border-[#96cfb0] text-[#1f5c39]'
+          : 'bg-[#f6efe3] text-[#6e5a47]'
+      }`}
+    >
+      {isVegan && <Leaf className="w-3 h-3" />}
+      <span>{isVegan ? 'Vegan' : 'Normal'}</span>
+    </span>
+  );
+}
+
 export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [filterTab, setFilterTab] = useState('all'); // all | accepted | declined | children | childMenu
+  const [filterTab, setFilterTab] = useState('all'); // all | accepted | declined | children | childMenu | vegan | allergies
   const [exportingXlsx, setExportingXlsx] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
 
-  // Change password panel state
   const [showPassPanel, setShowPassPanel] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -120,7 +136,6 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
       setLoading(false);
       setRefreshing(false);
 
-      // Only open SSE stream when backend explicitly supports persistent SSE (local Node server)
       if (initial?.supportsSse) {
         try {
           es = openDashboardStream((payload) => {
@@ -136,7 +151,6 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
 
     initDashboard();
 
-    // Real-time sync for serverless hosts (Netlify / Cloudflare Pages)
     const poll = setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadSnapshot(true);
@@ -157,22 +171,36 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
       if (filterTab === 'declined') return false;
       if (filterTab === 'children' && item.childrenCount === 0) return false;
       if (filterTab === 'childMenu' && !item.wantsChildMenu) return false;
+      if (
+        filterTab === 'vegan' &&
+        !item.wantsVeganMenu &&
+        !item.companionWantsVeganMenu &&
+        !item.childWantsVeganMenu
+      ) {
+        return false;
+      }
+      if (filterTab === 'allergies' && !item.hasAllergies) return false;
       if (!q) return true;
       return (
         item.fullName.toLowerCase().includes(q) ||
-        (item.companionName || '').toLowerCase().includes(q)
+        (item.companionName || '').toLowerCase().includes(q) ||
+        (item.allergiesText || '').toLowerCase().includes(q) ||
+        (item.additionalNotes || '').toLowerCase().includes(q)
       );
     });
   }, [data, search, filterTab]);
 
   const declinedFiltered = useMemo(() => {
     if (!data) return [];
-    if (filterTab === 'accepted' || filterTab === 'children' || filterTab === 'childMenu') {
+    if (filterTab !== 'all' && filterTab !== 'declined') {
       return [];
     }
     const q = search.trim().toLowerCase();
     return data.declinedList.filter((item) =>
-      !q ? true : item.fullName.toLowerCase().includes(q)
+      !q
+        ? true
+        : item.fullName.toLowerCase().includes(q) ||
+          (item.additionalNotes || '').toLowerCase().includes(q)
     );
   }, [data, search, filterTab]);
 
@@ -185,17 +213,30 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
       const acceptedRows = data.acceptedList.map((item, idx) => ({
         'Nr.': idx + 1,
         'Nume și prenume': item.fullName,
+        'Meniu titular': item.wantsVeganMenu ? 'Meniu vegan' : 'Meniu normal',
         'Vine însoțit(ă)': item.hasCompanion ? 'Da' : 'Nu',
         'Nume persoană însoțitoare': item.companionName || '-',
+        'Meniu însoțitor': item.hasCompanion
+          ? item.companionWantsVeganMenu
+            ? 'Meniu vegan'
+            : 'Meniu normal'
+          : '-',
         'Număr copii': item.childrenCount,
         'Vârsta fiecărui copil': item.childrenAges.length ? item.childrenAges.join(', ') : '-',
-        'Meniu pentru copil': item.wantsChildMenu ? 'Da' : 'Nu',
+        'Meniu pentru copil': !item.wantsChildMenu
+          ? 'Nu'
+          : item.childWantsVeganMenu
+            ? 'Meniu vegan copil'
+            : 'Meniu normal copil',
+        'Alergii / restricții': item.hasAllergies ? item.allergiesText || 'Da' : 'Nu',
+        'Urări / Detalii suplimentare': item.additionalNotes || '-',
         'Data și ora confirmării': formatDateTimeRo(item.createdAt),
       }));
 
       const declinedRows = data.declinedList.map((item, idx) => ({
         'Nr.': idx + 1,
         'Nume și prenume': item.fullName,
+        'Mesaj / Urări': item.additionalNotes || '-',
         'Data și ora răspunsului': formatDateTimeRo(item.createdAt),
       }));
 
@@ -205,8 +246,12 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
         { Indicator: 'Confirmări acceptate (răspunsuri)', Valoare: data.stats.acceptedResponses },
         { Indicator: 'Total adulți confirmați (titulari + însoțitori)', Valoare: data.stats.acceptedAdults },
         { Indicator: 'Total persoane însoțitoare', Valoare: data.stats.companionsCount },
+        { Indicator: 'Meniuri normale adulți', Valoare: data.stats.normalAdultMenusCount },
+        { Indicator: 'Meniuri vegane total (adulți + copii)', Valoare: data.stats.veganMenusCount },
         { Indicator: 'Total copii', Valoare: data.stats.totalChildren },
-        { Indicator: 'Solicitări meniu copil', Valoare: data.stats.childMenuRequests },
+        { Indicator: 'Solicitări meniu copil (total)', Valoare: data.stats.childMenuRequests },
+        { Indicator: 'Meniuri normale copii', Valoare: data.stats.normalChildMenusCount },
+        { Indicator: 'Persoane cu alergii raportate', Valoare: data.stats.allergiesCount },
         { Indicator: 'Total invitați prezenți (adulți + copii)', Valoare: data.stats.totalAttendingPeople },
         { Indicator: 'Invitații refuzate', Valoare: data.stats.declinedResponses },
       ];
@@ -222,15 +267,19 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
 
       wsAccepted['!cols'] = [
         { wch: 6 },
-        { wch: 26 },
-        { wch: 15 },
-        { wch: 26 },
-        { wch: 13 },
         { wch: 24 },
-        { wch: 18 },
+        { wch: 16 },
+        { wch: 14 },
         { wch: 24 },
+        { wch: 16 },
+        { wch: 12 },
+        { wch: 20 },
+        { wch: 20 },
+        { wch: 28 },
+        { wch: 36 },
+        { wch: 22 },
       ];
-      wsDeclined['!cols'] = [{ wch: 6 }, { wch: 28 }, { wch: 24 }];
+      wsDeclined['!cols'] = [{ wch: 6 }, { wch: 26 }, { wch: 36 }, { wch: 22 }];
       wsSummary['!cols'] = [{ wch: 44 }, { wch: 14 }];
 
       XLSX.utils.book_append_sheet(wb, wsAccepted, 'Invitați Acceptați');
@@ -403,19 +452,19 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
         )}
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
           <StatCard
             icon={Users}
             label="Vizitatori unici"
             value={stats.uniqueVisitors ?? 0}
-            sub="Dispozitive distincte"
+            sub="Dispozitive"
             accent="gold"
           />
           <StatCard
             icon={Eye}
             label="Total accesări"
             value={stats.totalVisits ?? 0}
-            sub="Deschideri ale site-ului"
+            sub="Deschideri site"
             accent="slate"
           />
           <StatCard
@@ -429,14 +478,14 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
             icon={XCircle}
             label="Au refuzat"
             value={stats.declinedResponses ?? 0}
-            sub="Răspunsuri de refuz"
+            sub="Răspunsuri"
             accent="rose"
           />
           <StatCard
             icon={Baby}
             label="Număr copii"
             value={stats.totalChildren ?? 0}
-            sub="Copii anunțați"
+            sub="Anunțați"
             accent="gold"
           />
           <StatCard
@@ -444,7 +493,21 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
             label="Meniuri copii"
             value={stats.childMenuRequests ?? 0}
             sub={`Total persoane: ${stats.totalAttendingPeople ?? 0}`}
+            accent="slate"
+          />
+          <StatCard
+            icon={Leaf}
+            label="Meniuri vegane"
+            value={stats.veganMenusCount ?? 0}
+            sub={`${stats.normalAdultMenusCount ?? 0} normale adulți`}
             accent="green"
+          />
+          <StatCard
+            icon={AlertTriangle}
+            label="Alergii"
+            value={stats.allergiesCount ?? 0}
+            sub="Atenționări"
+            accent="rose"
           />
         </div>
 
@@ -457,7 +520,7 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Caută după nume sau însoțitor..."
+                placeholder="Caută nume, alergii, urări..."
                 className="rsvp-input pl-10"
               />
             </div>
@@ -469,6 +532,8 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
                 { key: 'declined', label: `Refuzați (${stats.declinedResponses ?? 0})` },
                 { key: 'children', label: 'Cu copii' },
                 { key: 'childMenu', label: 'Meniu copil' },
+                { key: 'vegan', label: `Vegan (${stats.veganMenusCount ?? 0})` },
+                { key: 'allergies', label: `Alergii (${stats.allergiesCount ?? 0})` },
               ].map((tab) => (
                 <button
                   key={tab.key}
@@ -496,10 +561,7 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
               <FileSpreadsheet className="w-4 h-4" />
               <span>{exportingXlsx ? 'Se generează...' : 'Exportă Excel (.xlsx)'}</span>
             </button>
-            <a
-              href={getExportCsvUrl()}
-              className="btn-outline-gold px-4 py-2.5 text-xs"
-            >
+            <a href={getExportCsvUrl()} className="btn-outline-gold px-4 py-2.5 text-xs">
               <Download className="w-4 h-4" />
               <span>Exportă CSV</span>
             </a>
@@ -509,7 +571,7 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
         {/* Accepted Guests List */}
         {filterTab !== 'declined' && (
           <section className="rounded-2xl border border-[#c9a84c]/30 bg-[#fffdf9] shadow-sm overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#efe6d6] flex items-center justify-between bg-[#fbf6ec]">
+            <div className="px-5 py-4 border-b border-[#efe6d6] flex flex-wrap items-center justify-between gap-2 bg-[#fbf6ec]">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-[#2c6b45]" />
                 <h2 className="font-display text-sm sm:text-base uppercase tracking-wider text-[#2c241e]">
@@ -517,7 +579,8 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
                 </h2>
               </div>
               <span className="font-sans text-xs text-[#6e5a47]">
-                Total adulți: {stats.acceptedAdults ?? 0} • Copii: {stats.totalChildren ?? 0}
+                Adulți: {stats.acceptedAdults ?? 0} • Normale: {stats.normalAdultMenusCount ?? 0} • Vegane:{' '}
+                {stats.veganMenusCount ?? 0} • Copii: {stats.totalChildren ?? 0}
               </span>
             </div>
 
@@ -530,12 +593,15 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
                 {/* Mobile cards */}
                 <div className="md:hidden divide-y divide-[#efe6d6]">
                   {acceptedFiltered.map((item) => (
-                    <div key={item.id} className="p-4 space-y-2">
+                    <div key={item.id} className="p-4 space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <p className="font-sans text-sm font-semibold text-[#2c241e]">
-                            {item.fullName}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-sans text-sm font-semibold text-[#2c241e]">
+                              {item.fullName}
+                            </p>
+                            <MenuBadge isVegan={item.wantsVeganMenu} />
+                          </div>
                           <p className="font-sans text-[11px] text-[#7c6b5a]">
                             {formatDateTimeRo(item.createdAt)}
                           </p>
@@ -552,9 +618,10 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
                       </div>
 
                       <div className="flex flex-wrap gap-1.5 text-xs font-sans">
-                        <span className="px-2.5 py-1 rounded-full bg-[#f6efe3] text-[#4a3b2c]">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#f6efe3] text-[#4a3b2c]">
                           Însoțitor:{' '}
                           <strong>{item.hasCompanion ? item.companionName : 'Nu'}</strong>
+                          {item.hasCompanion && <MenuBadge isVegan={item.companionWantsVeganMenu} />}
                         </span>
                         <span className="px-2.5 py-1 rounded-full bg-[#faf2e1] text-[#8f6b20]">
                           Copii:{' '}
@@ -572,10 +639,26 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
                                 : 'bg-[#f4f1eb] text-[#7c6b5a]'
                             }`}
                           >
-                            Meniu copil: {item.wantsChildMenu ? 'Da' : 'Nu'}
+                            Meniu copil:{' '}
+                            {!item.wantsChildMenu
+                              ? 'Nu'
+                              : item.childWantsVeganMenu
+                                ? 'Vegan'
+                                : 'Normal'}
                           </span>
                         )}
                       </div>
+
+                      {item.hasAllergies && (
+                        <p className="rounded-lg bg-[#fdf0ee] border border-[#e3b5ae] px-3 py-1.5 font-sans text-xs text-[#9e3326]">
+                          <strong>Alergii:</strong> {item.allergiesText}
+                        </p>
+                      )}
+                      {item.additionalNotes && (
+                        <p className="rounded-lg bg-[#faf6ee] border border-[#e8dcc4] px-3 py-1.5 font-sans text-xs text-[#4a3b2c]">
+                          <strong>Urări / Detalii:</strong> {item.additionalNotes}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -585,55 +668,81 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-[#efe6d6] bg-[#faf6ee] font-sans text-[11px] uppercase tracking-wider text-[#6e5a47]">
-                        <th className="py-3 px-4">Nume și prenume</th>
-                        <th className="py-3 px-4">Persoană însoțitoare</th>
-                        <th className="py-3 px-4">Copii &amp; Vârste</th>
-                        <th className="py-3 px-4">Meniu copil</th>
+                        <th className="py-3 px-4">Titular &amp; Meniu</th>
+                        <th className="py-3 px-4">Însoțitor &amp; Meniu</th>
+                        <th className="py-3 px-4">Copii &amp; Meniu</th>
+                        <th className="py-3 px-4">Detalii Suplimentare</th>
                         <th className="py-3 px-4">Data și ora</th>
                         <th className="py-3 px-4 text-right">Acțiuni</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#f2eadc] font-sans text-sm">
                       {acceptedFiltered.map((item) => (
-                        <tr key={item.id} className="hover:bg-[#fcfaf5]">
-                          <td className="py-3.5 px-4 font-medium text-[#2c241e]">
-                            {item.fullName}
+                        <tr key={item.id} className="hover:bg-[#fcfaf5] align-top">
+                          <td className="py-3.5 px-4">
+                            <div className="font-medium text-[#2c241e]">{item.fullName}</div>
+                            <div className="mt-1">
+                              <MenuBadge isVegan={item.wantsVeganMenu} />
+                            </div>
                           </td>
                           <td className="py-3.5 px-4 text-[#5a4a38]">
                             {item.hasCompanion ? (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#f6efe3] text-xs font-medium text-[#4a3b2c]">
-                                {item.companionName}
-                              </span>
+                              <div className="space-y-1">
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#f6efe3] text-xs font-medium text-[#4a3b2c]">
+                                  {item.companionName}
+                                </span>
+                                <div>
+                                  <MenuBadge isVegan={item.companionWantsVeganMenu} />
+                                </div>
+                              </div>
                             ) : (
                               <span className="text-[#9e8f7e]">Singur(ă)</span>
                             )}
                           </td>
                           <td className="py-3.5 px-4 text-[#5a4a38]">
                             {item.childrenCount > 0 ? (
-                              <div className="flex flex-wrap items-center gap-1">
-                                <span className="font-semibold text-[#8f6b20]">
-                                  {item.childrenCount}:
-                                </span>
-                                {item.childrenAges.map((age, idx) => (
-                                  <span
-                                    key={idx}
-                                    className="px-2 py-0.5 rounded-md bg-[#faf2e1] border border-[#e6d5b2] text-xs text-[#6e5114]"
-                                  >
-                                    {age}
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="font-semibold text-[#8f6b20]">
+                                    {item.childrenCount}:
                                   </span>
-                                ))}
+                                  {item.childrenAges.map((age, idx) => (
+                                    <span
+                                      key={idx}
+                                      className="px-2 py-0.5 rounded-md bg-[#faf2e1] border border-[#e6d5b2] text-xs text-[#6e5114]"
+                                    >
+                                      {age}
+                                    </span>
+                                  ))}
+                                </div>
+                                <div className="text-xs">
+                                  {item.wantsChildMenu ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#eef7f1] text-[#2c6b45] font-medium">
+                                      Meniu copil:{' '}
+                                      {item.childWantsVeganMenu ? 'Vegan' : 'Normal'}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[#9e8f7e]">Fără meniu copil</span>
+                                  )}
+                                </div>
                               </div>
                             ) : (
                               <span className="text-[#9e8f7e]">Fără copii</span>
                             )}
                           </td>
-                          <td className="py-3.5 px-4">
-                            {item.wantsChildMenu ? (
-                              <span className="inline-flex px-2.5 py-0.5 rounded-full bg-[#eef7f1] text-xs font-semibold text-[#2c6b45]">
-                                Da
-                              </span>
-                            ) : (
-                              <span className="text-xs text-[#9e8f7e]">Nu</span>
+                          <td className="py-3.5 px-4 max-w-xs space-y-1.5 text-xs">
+                            {item.hasAllergies && (
+                              <div className="rounded-md bg-[#fdf0ee] border border-[#e3b5ae] px-2.5 py-1 text-[#9e3326]">
+                                <strong>Alergii:</strong> {item.allergiesText}
+                              </div>
+                            )}
+                            {item.additionalNotes && (
+                              <div className="rounded-md bg-[#faf6ee] border border-[#e8dcc4] px-2.5 py-1 text-[#4a3b2c]">
+                                <strong>Urări:</strong> {item.additionalNotes}
+                              </div>
+                            )}
+                            {!item.hasAllergies && !item.additionalNotes && (
+                              <span className="text-[#9e8f7e]">-</span>
                             )}
                           </td>
                           <td className="py-3.5 px-4 text-xs text-[#6e5a47] whitespace-nowrap">
@@ -661,7 +770,7 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
         )}
 
         {/* Declined Guests List */}
-        {filterTab !== 'accepted' && filterTab !== 'children' && filterTab !== 'childMenu' && (
+        {(filterTab === 'all' || filterTab === 'declined') && (
           <section className="rounded-2xl border border-[#d6c6ac]/60 bg-[#fffdf9] shadow-sm overflow-hidden">
             <div className="px-5 py-4 border-b border-[#efe6d6] flex items-center justify-between bg-[#fbf6ec]">
               <div className="flex items-center gap-2">
@@ -681,15 +790,20 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
                 {declinedFiltered.map((item) => (
                   <div
                     key={item.id}
-                    className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#fcfaf5]"
+                    className="px-5 py-3.5 flex items-start justify-between gap-3 hover:bg-[#fcfaf5]"
                   >
-                    <div>
+                    <div className="space-y-1">
                       <p className="font-sans text-sm font-medium text-[#2c241e]">
                         {item.fullName}
                       </p>
                       <p className="font-sans text-xs text-[#7c6b5a]">
                         {formatDateTimeRo(item.createdAt)}
                       </p>
+                      {item.additionalNotes && (
+                        <p className="rounded-md bg-[#faf6ee] border border-[#e8dcc4] px-2.5 py-1 font-sans text-xs text-[#4a3b2c]">
+                          <strong>Mesaj:</strong> {item.additionalNotes}
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"

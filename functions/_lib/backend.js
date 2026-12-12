@@ -57,6 +57,27 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', getTextEncoder().encode(String(value)));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+function getClientIp(request) {
+  const candidates = [
+    request.headers.get('cf-connecting-ip'),
+    request.headers.get('x-nf-client-connection-ip'),
+    request.headers.get('x-real-ip'),
+    request.headers.get('x-forwarded-for')?.split(',')[0],
+  ];
+  for (const raw of candidates) {
+    const cleaned = sanitizeText(raw || '', 64);
+    if (cleaned) {
+      return cleaned.startsWith('::ffff:') ? cleaned.slice(7) : cleaned;
+    }
+  }
+  return '';
+}
+
 export async function hashPassword(password) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const keyMaterial = await crypto.subtle.importKey(
@@ -228,6 +249,13 @@ export async function ensureSchemaAndAdmin(db, env) {
       children_count INTEGER NOT NULL DEFAULT 0,
       children_ages_json TEXT NOT NULL DEFAULT '[]',
       wants_child_menu INTEGER NOT NULL DEFAULT 0,
+      wants_vegan_menu INTEGER NOT NULL DEFAULT 0,
+      companion_wants_vegan_menu INTEGER NOT NULL DEFAULT 0,
+      child_wants_vegan_menu INTEGER NOT NULL DEFAULT 0,
+      has_allergies INTEGER NOT NULL DEFAULT 0,
+      allergies_text TEXT,
+      additional_notes TEXT,
+      client_ip TEXT,
       visitor_id TEXT,
       created_at TEXT NOT NULL
     )`,
@@ -245,6 +273,37 @@ export async function ensureSchemaAndAdmin(db, env) {
   for (const sql of ddlStatements) {
     await db.run(sql);
   }
+
+  // Safely migrate pre-existing rsvps tables without touching or losing saved rows
+  const extraRsvpColumns = [
+    ['wants_vegan_menu', 'INTEGER NOT NULL DEFAULT 0'],
+    ['companion_wants_vegan_menu', 'INTEGER NOT NULL DEFAULT 0'],
+    ['child_wants_vegan_menu', 'INTEGER NOT NULL DEFAULT 0'],
+    ['has_allergies', 'INTEGER NOT NULL DEFAULT 0'],
+    ['allergies_text', 'TEXT'],
+    ['additional_notes', 'TEXT'],
+    ['client_ip', 'TEXT'],
+  ];
+
+  let existingColumns = new Set();
+  if (isPg) {
+    const colRows = await db.all(
+      "SELECT column_name FROM information_schema.columns WHERE table_name = 'rsvps'"
+    );
+    existingColumns = new Set(colRows.map((c) => c.column_name));
+  } else {
+    const colRows = await db.all('PRAGMA table_info(rsvps)');
+    existingColumns = new Set(colRows.map((c) => c.name));
+  }
+
+  for (const [colName, colDef] of extraRsvpColumns) {
+    if (!existingColumns.has(colName)) {
+      await db.run(`ALTER TABLE rsvps ADD COLUMN ${colName} ${colDef}`);
+    }
+  }
+
+  await db.run('CREATE INDEX IF NOT EXISTS idx_rsvps_client_ip ON rsvps(client_ip)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_rsvps_visitor_id ON rsvps(visitor_id)');
 
   const countRow = await db.first('SELECT COUNT(*) AS cnt FROM admin_users');
   const username = (env?.ADMIN_USERNAME || 'sisilicafam').trim().toLowerCase();
@@ -361,65 +420,37 @@ export async function getDashboardSnapshot(db) {
   const hitsRow = await db.first('SELECT COUNT(*) AS cnt FROM visit_logs');
   const rsvpRows = await db.all(
     `SELECT id, status, full_name, has_companion, companion_name, has_children,
-            children_count, children_ages_json, wants_child_menu, created_at
+            children_count, children_ages_json, wants_child_menu,
+            wants_vegan_menu, companion_wants_vegan_menu, child_wants_vegan_menu,
+            has_allergies, allergies_text, additional_notes, created_at
      FROM rsvps
      ORDER BY created_at DESC, id DESC`
   );
 
-  const acceptedList = [];
-  const declinedList = [];
-  let acceptedAdults = 0;
-  let companionsCount = 0;
-  let totalChildren = 0;
-  let childMenuRequests = 0;
+  const normalized = rsvpRows.map((row) => ({
+    id: row.id,
+    status: row.status,
+    fullName: row.full_name,
+    hasCompanion: Boolean(row.has_companion),
+    companionName: row.companion_name || null,
+    hasChildren: Boolean(row.has_children),
+    childrenCount: Number(row.children_count) || 0,
+    childrenAges: safeParseJsonArray(row.children_ages_json),
+    wantsChildMenu: Boolean(row.wants_child_menu),
+    wantsVeganMenu: Boolean(row.wants_vegan_menu),
+    companionWantsVeganMenu: Boolean(row.companion_wants_vegan_menu),
+    childWantsVeganMenu: Boolean(row.child_wants_vegan_menu),
+    hasAllergies: Boolean(row.has_allergies),
+    allergiesText: row.allergies_text || null,
+    additionalNotes: row.additional_notes || null,
+    createdAt: row.created_at,
+  }));
 
-  for (const row of rsvpRows) {
-    const ages = safeParseJsonArray(row.children_ages_json);
-    const item = {
-      id: row.id,
-      status: row.status,
-      fullName: row.full_name,
-      hasCompanion: Boolean(row.has_companion),
-      companionName: row.companion_name || null,
-      hasChildren: Boolean(row.has_children),
-      childrenCount: Number(row.children_count) || 0,
-      childrenAges: ages,
-      wantsChildMenu: Boolean(row.wants_child_menu),
-      createdAt: row.created_at,
-    };
-
-    if (row.status === 'accepted') {
-      acceptedList.push(item);
-      acceptedAdults += 1 + (item.hasCompanion ? 1 : 0);
-      if (item.hasCompanion) companionsCount += 1;
-      totalChildren += item.childrenCount;
-      if (item.wantsChildMenu) childMenuRequests += 1;
-    } else {
-      declinedList.push({
-        id: row.id,
-        status: 'declined',
-        fullName: row.full_name,
-        createdAt: row.created_at,
-      });
-    }
-  }
-
-  return {
-    stats: {
-      uniqueVisitors: Number(uniqueRow?.cnt || 0),
-      totalVisits: Number(hitsRow?.cnt || 0),
-      acceptedResponses: acceptedList.length,
-      declinedResponses: declinedList.length,
-      acceptedAdults,
-      companionsCount,
-      totalChildren,
-      childMenuRequests,
-      totalAttendingPeople: acceptedAdults + totalChildren,
-    },
-    acceptedList,
-    declinedList,
-    serverTime: new Date().toISOString(),
-  };
+  return buildSnapshotFromItems(
+    Number(uniqueRow?.cnt || 0),
+    Number(hitsRow?.cnt || 0),
+    normalized
+  );
 }
 
 function buildSnapshotFromItems(uniqueVisitors, totalVisits, rsvpItems) {
@@ -429,22 +460,39 @@ function buildSnapshotFromItems(uniqueVisitors, totalVisits, rsvpItems) {
   let companionsCount = 0;
   let totalChildren = 0;
   let childMenuRequests = 0;
+  let veganMenusCount = 0;
+  let adultVeganMenusCount = 0;
+  let childVeganMenusCount = 0;
+  let allergiesCount = 0;
 
   const sorted = [...rsvpItems].sort((a, b) =>
     String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
   );
 
   for (const raw of sorted) {
+    const hasCompanion = Boolean(raw.hasCompanion);
+    const wantsChildMenu = Boolean(raw.wantsChildMenu);
+    const wantsVeganMenu = Boolean(raw.wantsVeganMenu);
+    const companionWantsVeganMenu = hasCompanion && Boolean(raw.companionWantsVeganMenu);
+    const childWantsVeganMenu = wantsChildMenu && Boolean(raw.childWantsVeganMenu);
+    const hasAllergies = Boolean(raw.hasAllergies);
+
     const item = {
       id: raw.id,
       status: raw.status,
       fullName: raw.fullName,
-      hasCompanion: Boolean(raw.hasCompanion),
+      hasCompanion,
       companionName: raw.companionName || null,
       hasChildren: Boolean(raw.hasChildren),
       childrenCount: Number(raw.childrenCount) || 0,
       childrenAges: Array.isArray(raw.childrenAges) ? raw.childrenAges : [],
-      wantsChildMenu: Boolean(raw.wantsChildMenu),
+      wantsChildMenu,
+      wantsVeganMenu,
+      companionWantsVeganMenu,
+      childWantsVeganMenu,
+      hasAllergies,
+      allergiesText: raw.allergiesText || null,
+      additionalNotes: raw.additionalNotes || null,
       createdAt: raw.createdAt,
     };
 
@@ -454,11 +502,25 @@ function buildSnapshotFromItems(uniqueVisitors, totalVisits, rsvpItems) {
       if (item.hasCompanion) companionsCount += 1;
       totalChildren += item.childrenCount;
       if (item.wantsChildMenu) childMenuRequests += 1;
+      if (item.wantsVeganMenu) {
+        veganMenusCount += 1;
+        adultVeganMenusCount += 1;
+      }
+      if (item.companionWantsVeganMenu) {
+        veganMenusCount += 1;
+        adultVeganMenusCount += 1;
+      }
+      if (item.childWantsVeganMenu) {
+        veganMenusCount += 1;
+        childVeganMenusCount += 1;
+      }
+      if (item.hasAllergies) allergiesCount += 1;
     } else {
       declinedList.push({
         id: item.id,
         status: 'declined',
         fullName: item.fullName,
+        additionalNotes: item.additionalNotes || null,
         createdAt: item.createdAt,
       });
     }
@@ -474,6 +536,10 @@ function buildSnapshotFromItems(uniqueVisitors, totalVisits, rsvpItems) {
       companionsCount,
       totalChildren,
       childMenuRequests,
+      veganMenusCount,
+      normalAdultMenusCount: Math.max(0, acceptedAdults - adultVeganMenusCount),
+      normalChildMenusCount: Math.max(0, childMenuRequests - childVeganMenusCount),
+      allergiesCount,
       totalAttendingPeople: acceptedAdults + totalChildren,
     },
     acceptedList,
@@ -560,6 +626,22 @@ export function createNetlifyBlobsStorage(blobStore) {
         user_agent: userAgent || existing?.user_agent || '',
       });
     },
+    async checkExistingSubmission({ clientIp, visitorId }) {
+      if (clientIp) {
+        const ipHash = await sha256Hex(clientIp);
+        const ipLock = await blobStore.get(`rsvp_ip_locks/${ipHash}`, { type: 'json' }).catch(() => null);
+        if (ipLock?.rsvpId) {
+          return { alreadySubmitted: true, ownStatus: ipLock.status || 'accepted' };
+        }
+      }
+      if (visitorId) {
+        const vidLock = await blobStore.get(`rsvp_vid_locks/${visitorId}`, { type: 'json' }).catch(() => null);
+        if (vidLock?.rsvpId) {
+          return { alreadySubmitted: true, ownStatus: vidLock.status || 'accepted' };
+        }
+      }
+      return { alreadySubmitted: false };
+    },
     async insertRsvp({
       status,
       fullName,
@@ -569,11 +651,20 @@ export function createNetlifyBlobsStorage(blobStore) {
       childrenCount,
       childrenAges,
       wantsChildMenu,
+      wantsVeganMenu,
+      companionWantsVeganMenu,
+      childWantsVeganMenu,
+      hasAllergies,
+      allergiesText,
+      additionalNotes,
+      clientIp,
       visitorId,
       now,
     }) {
       const suffix = crypto.randomUUID().replace(/-/g, '').slice(0, 10);
       const id = `${Date.now()}_${suffix}`;
+      const ipHash = clientIp ? await sha256Hex(clientIp) : null;
+
       await blobStore.setJSON(`rsvps/${id}`, {
         id,
         status,
@@ -584,12 +675,33 @@ export function createNetlifyBlobsStorage(blobStore) {
         childrenCount: Number(childrenCount) || 0,
         childrenAges: Array.isArray(childrenAges) ? childrenAges : [],
         wantsChildMenu: Boolean(wantsChildMenu),
+        wantsVeganMenu: Boolean(wantsVeganMenu),
+        companionWantsVeganMenu: Boolean(companionWantsVeganMenu),
+        childWantsVeganMenu: Boolean(childWantsVeganMenu),
+        hasAllergies: Boolean(hasAllergies),
+        allergiesText: allergiesText || null,
+        additionalNotes: additionalNotes || null,
+        ipHash,
         visitorId: visitorId || null,
         createdAt: now,
       });
+
+      if (ipHash) {
+        await blobStore.setJSON(`rsvp_ip_locks/${ipHash}`, { rsvpId: id, status, createdAt: now });
+      }
+      if (visitorId) {
+        await blobStore.setJSON(`rsvp_vid_locks/${visitorId}`, { rsvpId: id, status, createdAt: now });
+      }
       return id;
     },
     async deleteRsvp(id) {
+      const existing = await blobStore.get(`rsvps/${id}`, { type: 'json' }).catch(() => null);
+      if (existing?.ipHash) {
+        await blobStore.delete(`rsvp_ip_locks/${existing.ipHash}`).catch(() => {});
+      }
+      if (existing?.visitorId) {
+        await blobStore.delete(`rsvp_vid_locks/${existing.visitorId}`).catch(() => {});
+      }
       await blobStore.delete(`rsvps/${id}`);
     },
     async findAdminByUsername(username) {
@@ -638,6 +750,28 @@ function wrapSqlDbAsStorage(db) {
         [visitorId, now, visitPath]
       );
     },
+    async checkExistingSubmission({ clientIp, visitorId }) {
+      if (clientIp && visitorId) {
+        const row = await db.first(
+          'SELECT status FROM rsvps WHERE client_ip = ? OR visitor_id = ? LIMIT 1',
+          [clientIp, visitorId]
+        );
+        return row ? { alreadySubmitted: true, ownStatus: row.status } : { alreadySubmitted: false };
+      }
+      if (clientIp) {
+        const row = await db.first('SELECT status FROM rsvps WHERE client_ip = ? LIMIT 1', [
+          clientIp,
+        ]);
+        return row ? { alreadySubmitted: true, ownStatus: row.status } : { alreadySubmitted: false };
+      }
+      if (visitorId) {
+        const row = await db.first('SELECT status FROM rsvps WHERE visitor_id = ? LIMIT 1', [
+          visitorId,
+        ]);
+        return row ? { alreadySubmitted: true, ownStatus: row.status } : { alreadySubmitted: false };
+      }
+      return { alreadySubmitted: false };
+    },
     async insertRsvp({
       status,
       fullName,
@@ -647,6 +781,13 @@ function wrapSqlDbAsStorage(db) {
       childrenCount,
       childrenAges,
       wantsChildMenu,
+      wantsVeganMenu,
+      companionWantsVeganMenu,
+      childWantsVeganMenu,
+      hasAllergies,
+      allergiesText,
+      additionalNotes,
+      clientIp,
       visitorId,
       now,
     }) {
@@ -654,8 +795,10 @@ function wrapSqlDbAsStorage(db) {
       const sql = `INSERT INTO rsvps (
         status, full_name, has_companion, companion_name,
         has_children, children_count, children_ages_json,
-        wants_child_menu, visitor_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)${isPg ? ' RETURNING id' : ''}`;
+        wants_child_menu, wants_vegan_menu, companion_wants_vegan_menu, child_wants_vegan_menu,
+        has_allergies, allergies_text, additional_notes,
+        client_ip, visitor_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)${isPg ? ' RETURNING id' : ''}`;
       const res = await db.run(sql, [
         status,
         fullName,
@@ -665,6 +808,13 @@ function wrapSqlDbAsStorage(db) {
         childrenCount,
         JSON.stringify(childrenAges),
         wantsChildMenu,
+        wantsVeganMenu,
+        companionWantsVeganMenu,
+        childWantsVeganMenu,
+        hasAllergies,
+        allergiesText,
+        additionalNotes,
+        clientIp || null,
         visitorId,
         now,
       ]);
@@ -735,6 +885,15 @@ export async function handleApiRequest({
     return jsonResponse({ ok: true, visitorId });
   }
 
+  // Check if this phone/IP already submitted an RSVP (returns only caller's own boolean status)
+  if (path === '/api/rsvp/status' && method === 'GET') {
+    const rawVisitorId = sanitizeText(url.searchParams.get('visitorId') || '', 80);
+    const visitorId = /^[a-zA-Z0-9_-]{8,80}$/.test(rawVisitorId) ? rawVisitorId : null;
+    const clientIp = getClientIp(request) || null;
+    const lock = await store.checkExistingSubmission({ clientIp, visitorId });
+    return jsonResponse(lock);
+  }
+
   // Submit RSVP (public write-only, never leaks other guests' data)
   if (path === '/api/rsvp' && method === 'POST') {
     let body;
@@ -742,6 +901,23 @@ export async function handleApiRequest({
       body = await request.json();
     } catch {
       return jsonResponse({ error: 'Date invalide.' }, 400);
+    }
+
+    const rawVisitorId = sanitizeText(body?.visitorId || '', 80);
+    const visitorId = /^[a-zA-Z0-9_-]{8,80}$/.test(rawVisitorId) ? rawVisitorId : null;
+    const clientIp = getClientIp(request) || null;
+
+    const existingLock = await store.checkExistingSubmission({ clientIp, visitorId });
+    if (existingLock.alreadySubmitted) {
+      return jsonResponse(
+        {
+          error:
+            'Ai trimis deja un răspuns de pe acest telefon / această rețea. Îți mulțumim!',
+          alreadySubmitted: true,
+          ownStatus: existingLock.ownStatus,
+        },
+        409
+      );
     }
 
     const status = body?.status;
@@ -760,14 +936,22 @@ export async function handleApiRequest({
     let childrenCount = 0;
     let childrenAges = [];
     let wantsChildMenu = 0;
+    let wantsVeganMenu = 0;
+    let companionWantsVeganMenu = 0;
+    let childWantsVeganMenu = 0;
+    let hasAllergies = 0;
+    let allergiesText = null;
+    const additionalNotes = sanitizeText(body?.additionalNotes, 600) || null;
 
     if (status === 'accepted') {
+      wantsVeganMenu = body?.wantsVeganMenu ? 1 : 0;
       hasCompanion = body?.hasCompanion ? 1 : 0;
       if (hasCompanion) {
         companionName = sanitizeText(body?.companionName, 120);
         if (companionName.length < 2) {
           return jsonResponse({ error: 'Te rugăm să introduci numele persoanei însoțitoare.' }, 400);
         }
+        companionWantsVeganMenu = body?.companionWantsVeganMenu ? 1 : 0;
       }
 
       wantsChildMenu = body?.wantsChildMenu ? 1 : 0;
@@ -784,10 +968,21 @@ export async function handleApiRequest({
           return jsonResponse({ error: 'Te rugăm să selectezi vârsta copilului.' }, 400);
         }
         childrenCount = childrenAges.length;
+        childWantsVeganMenu = wantsChildMenu && body?.childWantsVeganMenu ? 1 : 0;
+      }
+
+      hasAllergies = body?.hasAllergies ? 1 : 0;
+      if (hasAllergies) {
+        allergiesText = sanitizeText(body?.allergiesText, 400);
+        if (allergiesText.length < 2) {
+          return jsonResponse(
+            { error: 'Te rugăm să menționezi alergiile sau restricțiile alimentare.' },
+            400
+          );
+        }
       }
     }
 
-    const visitorId = sanitizeText(body?.visitorId || '', 80) || null;
     const now = new Date().toISOString();
 
     const insertedId = await store.insertRsvp({
@@ -799,6 +994,13 @@ export async function handleApiRequest({
       childrenCount,
       childrenAges,
       wantsChildMenu,
+      wantsVeganMenu,
+      companionWantsVeganMenu,
+      childWantsVeganMenu,
+      hasAllergies,
+      allergiesText,
+      additionalNotes,
+      clientIp,
       visitorId,
       now,
     });
@@ -940,23 +1142,40 @@ export async function handleApiRequest({
       const headers = [
         'Status',
         'Nume și prenume',
+        'Meniu titular',
         'Vine însoțit(ă)',
         'Nume însoțitor',
+        'Meniu însoțitor',
         'Număr copii',
         'Vârsta copiilor',
         'Meniu copil',
+        'Alergii / restricții',
+        'Urări / Detalii suplimentare',
         'Data și ora confirmării',
       ];
       const rows = [];
       for (const item of snapshot.acceptedList) {
+        const childMenuLabel = !item.wantsChildMenu
+          ? 'Nu'
+          : item.childWantsVeganMenu
+            ? 'Meniu vegan copil'
+            : 'Meniu normal copil';
         rows.push([
           'Acceptat',
           item.fullName,
+          item.wantsVeganMenu ? 'Meniu vegan' : 'Meniu normal',
           item.hasCompanion ? 'Da' : 'Nu',
           item.companionName || '-',
+          item.hasCompanion
+            ? item.companionWantsVeganMenu
+              ? 'Meniu vegan'
+              : 'Meniu normal'
+            : '-',
           item.childrenCount,
           item.childrenAges.length ? item.childrenAges.join(', ') : '-',
-          item.wantsChildMenu ? 'Da' : 'Nu',
+          childMenuLabel,
+          item.hasAllergies ? item.allergiesText || 'Da' : 'Nu',
+          item.additionalNotes || '-',
           formatDateRo(item.createdAt),
         ]);
       }
@@ -966,9 +1185,13 @@ export async function handleApiRequest({
           item.fullName,
           '-',
           '-',
+          '-',
+          '-',
           0,
           '-',
           '-',
+          '-',
+          item.additionalNotes || '-',
           formatDateRo(item.createdAt),
         ]);
       }

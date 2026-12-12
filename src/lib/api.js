@@ -49,17 +49,41 @@ export async function recordVisit() {
   }
 }
 
+export async function getRsvpStatus() {
+  try {
+    const vid = encodeURIComponent(getVisitorId());
+    const res = await fetch(`${API_BASE}/api/rsvp/status?visitorId=${vid}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return { alreadySubmitted: false };
+    return await res.json();
+  } catch {
+    return { alreadySubmitted: false };
+  }
+}
+
 export async function submitRsvp(payload) {
-  return apiFetch(
-    '/api/rsvp',
-    {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/api/rsvp`, {
       method: 'POST',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({ ...payload, visitorId: getVisitorId() }),
-    },
-    'Nu am putut salva răspunsul. Încearcă din nou.'
-  );
+    });
+  } catch {
+    throw new Error('Nu s-a putut contacta serverul. Verifică conexiunea la internet și încearcă din nou.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || 'Nu am putut salva răspunsul. Încearcă din nou.');
+    err.status = res.status;
+    err.alreadySubmitted = Boolean(data.alreadySubmitted);
+    err.ownStatus = data.ownStatus || null;
+    throw err;
+  }
+  return data;
 }
 
 export async function loginAdmin({ username, password }) {

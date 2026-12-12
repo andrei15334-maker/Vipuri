@@ -34,6 +34,7 @@ export const EVENT_CONFIG = {
       'https://www.google.com/maps/dir/?api=1&destination=The+President+Salon+Florenza+Bulevardul+Lacul+Tei+145+Bucuresti',
   },
   musicUrl: '/audio/melodie-romantica.mp3',
+  videoUrl: '/video/nuntamea.mp4',
   photos: [
     {
       id: 1,
