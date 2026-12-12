@@ -249,7 +249,7 @@ export default function VideoSection({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.9 }}
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed bottom-4 right-3 sm:bottom-5 sm:right-5 z-40 w-[116px] sm:w-[144px] rounded-xl p-1 bg-[#fffdf9]/95 border border-[#c9a84c]/70 shadow-[0_14px_38px_rgba(44,36,30,0.34)]"
+            className="fixed bottom-4 right-3 sm:bottom-5 sm:right-5 z-40 w-[154px] sm:w-[198px] md:w-[228px] rounded-xl p-1.5 bg-[#fffdf9]/95 border border-[#c9a84c]/75 shadow-[0_16px_42px_rgba(44,36,30,0.36)]"
             style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
           >
             <div className="relative aspect-[9/16] w-full overflow-hidden rounded-lg bg-[#1a1510]">
@@ -267,47 +267,47 @@ export default function VideoSection({
               />
 
               {/* Top bar: Expand & Close */}
-              <div className="absolute top-1.5 inset-x-1.5 flex items-center justify-between">
+              <div className="absolute top-2 inset-x-2 flex items-center justify-between">
                 <button
                   type="button"
                   onClick={handleMaximize}
                   aria-label="Mărește video"
                   title="Vezi video mare"
-                  className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#1a1510]/70 text-[#f5ead6] hover:bg-[#c9a84c] hover:text-[#1a1510] cursor-pointer transition-colors"
+                  className="inline-flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#1a1510]/70 text-[#f5ead6] hover:bg-[#c9a84c] hover:text-[#1a1510] cursor-pointer transition-colors"
                 >
-                  <Maximize2 className="w-3 h-3" />
+                  <Maximize2 className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setMiniDismissed(true)}
                   aria-label="Închide mini-playerul"
                   title="Închide"
-                  className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#1a1510]/70 text-[#f5ead6] hover:bg-[#9e3326] cursor-pointer transition-colors"
+                  className="inline-flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#1a1510]/70 text-[#f5ead6] hover:bg-[#9e3326] cursor-pointer transition-colors"
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
 
               {/* Bottom bar: Play/Pause & Mute */}
-              <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-[#1a1510]/90 via-[#1a1510]/45 to-transparent px-1.5 py-1.5 flex items-center justify-between">
+              <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-[#1a1510]/90 via-[#1a1510]/45 to-transparent px-2 py-2 flex items-center justify-between">
                 <button
                   type="button"
                   onClick={handleTogglePlay}
                   aria-label={isPlaying ? 'Pauză video' : 'Redă video'}
-                  className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-[#fffdf9]/90 text-[#8f6b20] cursor-pointer"
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#fffdf9]/90 text-[#8f6b20] cursor-pointer shadow-sm"
                 >
-                  {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
+                  {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
                 </button>
                 <button
                   type="button"
                   onClick={handleToggleMute}
                   aria-label={isMuted ? 'Pornește sunetul video' : 'Oprește sunetul video'}
-                  className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-[#fffdf9]/90 text-[#5a4a38] cursor-pointer"
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#fffdf9]/90 text-[#5a4a38] cursor-pointer shadow-sm"
                 >
                   {isMuted ? (
-                    <VolumeX className="w-3.5 h-3.5 text-[#8f6b20]" />
+                    <VolumeX className="w-4 h-4 text-[#8f6b20]" />
                   ) : (
-                    <Volume2 className="w-3.5 h-3.5 text-[#8f6b20]" />
+                    <Volume2 className="w-4 h-4 text-[#8f6b20]" />
                   )}
                 </button>
               </div>
