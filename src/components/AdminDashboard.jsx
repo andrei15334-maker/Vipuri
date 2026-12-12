@@ -103,21 +103,40 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
   }, []);
 
   useEffect(() => {
-    loadSnapshot();
+    let es = null;
+    let disposed = false;
 
-    // Real-time SSE stream (works instantaneously on local Node server)
-    let es;
-    try {
-      es = openDashboardStream((payload) => {
-        if (payload?.snapshot) {
-          setData(payload.snapshot);
-        }
+    async function initDashboard() {
+      const initial = await getDashboard().catch((err) => {
+        if (!disposed) setError(err.message || 'Nu s-au putut încărca datele.');
+        return null;
       });
-    } catch {
-      /* fallback polling handles Edge environments */
+      if (disposed) return;
+
+      if (initial) {
+        setData(initial);
+        setError('');
+      }
+      setLoading(false);
+      setRefreshing(false);
+
+      // Only open SSE stream when backend explicitly supports persistent SSE (local Node server)
+      if (initial?.supportsSse) {
+        try {
+          es = openDashboardStream((payload) => {
+            if (payload?.snapshot) {
+              setData(payload.snapshot);
+            }
+          });
+        } catch {
+          /* polling fallback continues seamlessly */
+        }
+      }
     }
 
-    // Real-time sync fallback for serverless edge workers (Cloudflare Pages)
+    initDashboard();
+
+    // Real-time sync for serverless hosts (Netlify / Cloudflare Pages)
     const poll = setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadSnapshot(true);
@@ -125,6 +144,7 @@ export default function AdminDashboard({ user, onBackToInvite, onLogout }) {
     }, 4000);
 
     return () => {
+      disposed = true;
       if (es) es.close();
       clearInterval(poll);
     };

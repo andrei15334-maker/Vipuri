@@ -656,7 +656,14 @@ function wrapSqlDbAsStorage(db) {
   };
 }
 
-export async function handleApiRequest({ request, db, storage, env, onDataChange }) {
+export async function handleApiRequest({
+  request,
+  db,
+  storage,
+  env,
+  onDataChange,
+  supportsSse = false,
+}) {
   const url = new URL(request.url);
   const rawPath = url.pathname;
   const path = rawPath.startsWith('/.netlify/functions/api')
@@ -870,7 +877,7 @@ export async function handleApiRequest({ request, db, storage, env, onDataChange
 
     if (path === '/api/admin/dashboard' && method === 'GET') {
       const snapshot = await store.getDashboardData();
-      return jsonResponse(snapshot);
+      return jsonResponse({ ...snapshot, supportsSse: Boolean(supportsSse) });
     }
 
     if (path === '/api/admin/change-password' && method === 'POST') {

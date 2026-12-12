@@ -169,6 +169,7 @@ export function createLocalServer({
           request: webReq,
           db,
           env,
+          supportsSse: true,
           onDataChange: (info) => {
             void broadcastSnapshot(info);
           },

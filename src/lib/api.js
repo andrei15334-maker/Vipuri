@@ -1,12 +1,37 @@
 const API_BASE = '';
+let inMemoryVisitorId = null;
 
 function getVisitorId() {
-  let id = localStorage.getItem('_vid');
-  if (!id || !/^[a-zA-Z0-9_-]{20,80}$/.test(id)) {
-    id = crypto.randomUUID().replace(/-/g, '');
-    localStorage.setItem('_vid', id);
+  try {
+    let id = localStorage.getItem('_vid');
+    if (!id || !/^[a-zA-Z0-9_-]{20,80}$/.test(id)) {
+      id = crypto.randomUUID().replace(/-/g, '');
+      localStorage.setItem('_vid', id);
+    }
+    return id;
+  } catch {
+    if (!inMemoryVisitorId) {
+      inMemoryVisitorId = crypto.randomUUID().replace(/-/g, '');
+    }
+    return inMemoryVisitorId;
   }
-  return id;
+}
+
+async function apiFetch(path, options = {}, defaultError = 'A apărut o eroare de comunicare cu serverul.') {
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      cache: 'no-store',
+      ...options,
+    });
+  } catch {
+    throw new Error('Nu s-a putut contacta serverul. Verifică conexiunea la internet și încearcă din nou.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || defaultError);
+  }
+  return data;
 }
 
 export async function recordVisit() {
@@ -14,6 +39,7 @@ export async function recordVisit() {
     const visitorId = getVisitorId();
     await fetch(`${API_BASE}/api/visit`, {
       method: 'POST',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ visitorId, path: window.location.pathname }),
     });
@@ -24,39 +50,50 @@ export async function recordVisit() {
 }
 
 export async function submitRsvp(payload) {
-  const res = await fetch(`${API_BASE}/api/rsvp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ ...payload, visitorId: getVisitorId() }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Nu am putut salva răspunsul. Încearcă din nou.');
-  return data;
+  return apiFetch(
+    '/api/rsvp',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ ...payload, visitorId: getVisitorId() }),
+    },
+    'Nu am putut salva răspunsul. Încearcă din nou.'
+  );
 }
 
 export async function loginAdmin({ username, password }) {
-  const res = await fetch(`${API_BASE}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ username, password }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Autentificare eșuată.');
-  return data;
+  return apiFetch(
+    '/api/auth/login',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ username, password }),
+    },
+    'Autentificare eșuată.'
+  );
 }
 
 export async function logoutAdmin() {
-  await fetch(`${API_BASE}/api/auth/logout`, {
-    method: 'POST',
-    credentials: 'include',
-  });
+  try {
+    await fetch(`${API_BASE}/api/auth/logout`, {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'include',
+    });
+  } catch {
+    /* ignore network glitch on logout */
+  }
 }
 
 export async function getAuthMe() {
   try {
-    const res = await fetch(`${API_BASE}/api/auth/me`, { credentials: 'include' });
+    const res = await fetch(`${API_BASE}/api/auth/me`, {
+      cache: 'no-store',
+      credentials: 'include',
+    });
+    if (!res.ok) return { authenticated: false };
     return await res.json();
   } catch {
     return { authenticated: false };
@@ -64,12 +101,11 @@ export async function getAuthMe() {
 }
 
 export async function getDashboard() {
-  const res = await fetch(`${API_BASE}/api/admin/dashboard`, { credentials: 'include' });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Eroare la încărcarea datelor din panou.');
-  }
-  return data;
+  return apiFetch(
+    '/api/admin/dashboard',
+    { credentials: 'include' },
+    'Eroare la încărcarea datelor din panou.'
+  );
 }
 
 export function openDashboardStream(onUpdate, onError) {
@@ -92,23 +128,25 @@ export function getExportCsvUrl() {
 }
 
 export async function deleteRsvp(id) {
-  const res = await fetch(`${API_BASE}/api/admin/rsvp/${id}`, {
-    method: 'DELETE',
-    credentials: 'include',
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Eroare la ștergere.');
-  return data;
+  return apiFetch(
+    `/api/admin/rsvp/${id}`,
+    {
+      method: 'DELETE',
+      credentials: 'include',
+    },
+    'Eroare la ștergere.'
+  );
 }
 
 export async function changeAdminPassword({ currentPassword, newPassword }) {
-  const res = await fetch(`${API_BASE}/api/admin/change-password`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ currentPassword, newPassword }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Nu s-a putut schimba parola.');
-  return data;
+  return apiFetch(
+    '/api/admin/change-password',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    },
+    'Nu s-a putut schimba parola.'
+  );
 }

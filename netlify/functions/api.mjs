@@ -30,6 +30,17 @@ function createPostgresDbAdapter(databaseUrl) {
   };
 }
 
+function canUseStrongConsistency() {
+  try {
+    const raw = globalThis.netlifyBlobsContext || process.env.NETLIFY_BLOBS_CONTEXT;
+    if (!raw || typeof raw !== 'string') return false;
+    const decoded = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+    return Boolean(decoded?.uncachedEdgeURL || !decoded?.edgeURL);
+  } catch {
+    return false;
+  }
+}
+
 export default async function handler(request) {
   const databaseUrl = process.env.NETLIFY_DATABASE_URL || process.env.DATABASE_URL;
 
@@ -40,21 +51,34 @@ export default async function handler(request) {
         request,
         db,
         env: process.env,
+        supportsSse: false,
       });
     }
 
-    // Zero-config Netlify Blobs persistent storage (active automatically on Netlify)
-    const blobStore = getStore({
-      name: 'invitatie-andreea-si-andrei',
-      consistency: 'strong',
-    });
-    const storage = createNetlifyBlobsStorage(blobStore);
+    const storeOptions = canUseStrongConsistency()
+      ? { name: 'invitatie-andreea-si-andrei', consistency: 'strong' }
+      : { name: 'invitatie-andreea-si-andrei' };
 
-    return await handleApiRequest({
-      request,
-      storage,
-      env: process.env,
-    });
+    try {
+      const blobStore = getStore(storeOptions);
+      return await handleApiRequest({
+        request,
+        storage: createNetlifyBlobsStorage(blobStore),
+        env: process.env,
+        supportsSse: false,
+      });
+    } catch (blobErr) {
+      if (blobErr?.name === 'BlobsConsistencyError') {
+        const fallbackStore = getStore({ name: 'invitatie-andreea-si-andrei' });
+        return await handleApiRequest({
+          request,
+          storage: createNetlifyBlobsStorage(fallbackStore),
+          env: process.env,
+          supportsSse: false,
+        });
+      }
+      throw blobErr;
+    }
   } catch (err) {
     console.error('Netlify API error:', err);
     return new Response(

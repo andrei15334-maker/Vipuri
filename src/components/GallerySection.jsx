@@ -86,7 +86,11 @@ export default function GallerySection({ activeIndex, onOpenPhoto, onClosePhoto 
               onClick={() => onOpenPhoto(idx)}
               aria-label={`Deschide ${photo.alt}`}
               className={`group relative text-left cursor-pointer focus:outline-none ${
-                idx === 0 ? 'col-span-2 sm:col-span-1 max-w-[340px] sm:max-w-none mx-auto w-full' : ''
+                idx === 0
+                  ? 'col-span-2 sm:col-span-3 max-w-[320px] mx-auto w-full'
+                  : idx === photos.length - 1
+                    ? 'col-span-2 sm:col-span-1 max-w-[320px] sm:max-w-none mx-auto w-full'
+                    : ''
               }`}
             >
               <div className="p-1.5 sm:p-2 rounded-xl border border-[#c9a84c]/45 bg-[#fffdf9] shadow-[0_10px_28px_rgba(120,90,34,0.1)] group-hover:shadow-[0_14px_34px_rgba(154,122,47,0.22)] transition-all duration-300">
