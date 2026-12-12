@@ -47,8 +47,8 @@ După primul deploy, intră în proiectul tău din Cloudflare Pages -> **Setting
    - Salvează atât pentru **Production**, cât și pentru **Preview**.
 
 2. **Environment Variables & Secrets** (`Variables and Secrets` -> `Add`):
-   - `ADMIN_USERNAME` = `andreea.andrei` (sau utilizatorul dorit)
-   - `ADMIN_PASSWORD` = parola ta sigură (Encrypt / Secret!)
+   - `ADMIN_USERNAME` = `sisilicafam` (sau utilizatorul dorit)
+   - `ADMIN_PASSWORD` = `212121` (Encrypt / Secret!)
    - `JWT_SECRET` = un text lung și aleatoriu de minim 32 de caractere (Encrypt / Secret!)
 
 3. Mergi la **Deployments** -> **Retry deployment** pentru ca setările noi să intre în vigoare.

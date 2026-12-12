@@ -247,14 +247,25 @@ export async function ensureSchemaAndAdmin(db, env) {
   }
 
   const countRow = await db.first('SELECT COUNT(*) AS cnt FROM admin_users');
+  const username = (env?.ADMIN_USERNAME || 'sisilicafam').trim().toLowerCase();
+  const initialPassword = env?.ADMIN_PASSWORD || '212121';
+  const passwordHash = env?.ADMIN_PASSWORD_HASH || (await hashPassword(initialPassword));
+
   if (!countRow || Number(countRow.cnt) === 0) {
-    const username = (env?.ADMIN_USERNAME || 'andreea.andrei').trim().toLowerCase();
-    const initialPassword = env?.ADMIN_PASSWORD || 'Cununie2027!';
-    const passwordHash = env?.ADMIN_PASSWORD_HASH || (await hashPassword(initialPassword));
     await db.run(
       'INSERT INTO admin_users (username, password_hash, display_name, created_at) VALUES (?, ?, ?, ?)',
       [username, passwordHash, 'Andreea & Andrei', new Date().toISOString()]
     );
+  } else if (username !== 'andreea.andrei') {
+    const desiredExists = await db.first('SELECT id FROM admin_users WHERE username = ?', [username]);
+    const legacyRow = await db.first('SELECT id FROM admin_users WHERE username = ?', ['andreea.andrei']);
+    if (!desiredExists && legacyRow) {
+      await db.run('UPDATE admin_users SET username = ?, password_hash = ? WHERE id = ?', [
+        username,
+        passwordHash,
+        legacyRow.id,
+      ]);
+    }
   }
 
   initializedDbs.add(db);
@@ -500,10 +511,11 @@ export function createNetlifyBlobsStorage(blobStore) {
     isStorageAdapter: true,
     async init(env) {
       const existingAdmins = await listAllBlobKeys(blobStore, 'admin_users/');
+      const username = (env?.ADMIN_USERNAME || 'sisilicafam').trim().toLowerCase();
+      const initialPassword = env?.ADMIN_PASSWORD || '212121';
+      const passwordHash = env?.ADMIN_PASSWORD_HASH || (await hashPassword(initialPassword));
+
       if (existingAdmins.length === 0) {
-        const username = (env?.ADMIN_USERNAME || 'andreea.andrei').trim().toLowerCase();
-        const initialPassword = env?.ADMIN_PASSWORD || 'Cununie2027!';
-        const passwordHash = env?.ADMIN_PASSWORD_HASH || (await hashPassword(initialPassword));
         await blobStore.setJSON(
           `admin_users/${username}`,
           {
@@ -515,6 +527,26 @@ export function createNetlifyBlobsStorage(blobStore) {
           },
           { onlyIfNew: true }
         );
+        return;
+      }
+
+      if (
+        username !== 'andreea.andrei' &&
+        !existingAdmins.includes(`admin_users/${username}`) &&
+        existingAdmins.includes('admin_users/andreea.andrei')
+      ) {
+        await blobStore.setJSON(
+          `admin_users/${username}`,
+          {
+            id: username,
+            username,
+            password_hash: passwordHash,
+            display_name: 'Andreea & Andrei',
+            created_at: new Date().toISOString(),
+          },
+          { onlyIfNew: true }
+        );
+        await blobStore.delete('admin_users/andreea.andrei');
       }
     },
     async recordVisit({ visitorId, userAgent, now }) {

@@ -53,7 +53,7 @@ export default function GallerySection({ activeIndex, onOpenPhoto, onClosePhoto 
 
   return (
     <section id="galerie" className="py-10 sm:py-16 px-4">
-      <div className="max-w-4xl mx-auto">
+      <div className="max-w-5xl mx-auto">
         <motion.div
           initial={{ opacity: 0, y: 24 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -73,8 +73,8 @@ export default function GallerySection({ activeIndex, onOpenPhoto, onClosePhoto 
           <FloralTop />
         </motion.div>
 
-        {/* Portrait-preserving grid (matches 9:16 images so nothing is distorted or awkwardly cropped) */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-5">
+        {/* Portrait-preserving symmetrical 8-photo grid (2x4 mobile, 4x2 desktop) */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-5">
           {photos.map((photo, idx) => (
             <motion.button
               key={photo.id}
@@ -85,13 +85,7 @@ export default function GallerySection({ activeIndex, onOpenPhoto, onClosePhoto 
               transition={{ duration: 0.6, delay: Math.min(idx * 0.05, 0.3) }}
               onClick={() => onOpenPhoto(idx)}
               aria-label={`Deschide ${photo.alt}`}
-              className={`group relative text-left cursor-pointer focus:outline-none ${
-                idx === 0
-                  ? 'col-span-2 sm:col-span-3 max-w-[320px] mx-auto w-full'
-                  : idx === photos.length - 1
-                    ? 'col-span-2 sm:col-span-1 max-w-[320px] sm:max-w-none mx-auto w-full'
-                    : ''
-              }`}
+              className="group relative text-left cursor-pointer focus:outline-none w-full"
             >
               <div className="p-1.5 sm:p-2 rounded-xl border border-[#c9a84c]/45 bg-[#fffdf9] shadow-[0_10px_28px_rgba(120,90,34,0.1)] group-hover:shadow-[0_14px_34px_rgba(154,122,47,0.22)] transition-all duration-300">
                 <div className="relative aspect-[9/16] w-full overflow-hidden rounded-lg border border-[#c9a84c]/25 bg-[#efe6d6]">

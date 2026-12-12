@@ -41,8 +41,8 @@ Imediat după ce faci `git push`, Netlify va detecta automat fișierele `netlify
    - **Functions directory:** `netlify/functions` *(câmpul este citit automat și din `netlify.toml`)*
 3. **Important — Setează parola mirilor în Environment Variables:**
    Mergi la **Site configuration -> Environment variables -> Add a variable** și adaugă următoarele 3 variabile (bifează **All scopes** / **Functions** + **Builds**):
-   - `ADMIN_USERNAME` = `andreea.andrei`
-   - `ADMIN_PASSWORD` = parola ta sigură (de ex. `Cununie2027!`)
+   - `ADMIN_USERNAME` = `sisilicafam`
+   - `ADMIN_PASSWORD` = `212121`
    - `JWT_SECRET` = un text lung și secret de minim 32 de caractere (de ex. `andreea-si-andrei-secret-cheie-29-mai-2027-secure`)
 4. Mergi la **Deploys -> Trigger deploy -> Clear cache and deploy site** pentru ca noul build cu `netlify/functions/api.mjs` să devină activ imediat!
 

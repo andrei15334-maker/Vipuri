@@ -278,3 +278,37 @@ function createInMemoryBlobStore() {
 
   console.log('ALL NETLIFY BLOBS TESTS PASSED!');
 }
+
+// 13. Verify default credentials (sisilicafam / 212121) & automatic migration from legacy default
+{
+  const defaultStore = createNetlifyBlobsStorage(createInMemoryBlobStore());
+  const loginDefault = await handleApiRequest({
+    request: new Request('https://andreeaandreicununie.netlify.app/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'sisilicafam', password: '212121' }),
+    }),
+    storage: defaultStore,
+    env: {},
+  });
+  assert.equal(loginDefault.status, 200);
+
+  // Legacy 'andreea.andrei' seeded first -> migrates to 'sisilicafam' automatically when default env runs
+  const legacyRawStore = createInMemoryBlobStore();
+  await handleApiRequest({
+    request: new Request('https://andreeaandreicununie.netlify.app/api/health'),
+    storage: createNetlifyBlobsStorage(legacyRawStore),
+    env: { ADMIN_USERNAME: 'andreea.andrei', ADMIN_PASSWORD: 'oldpassword' },
+  });
+  const migratedLogin = await handleApiRequest({
+    request: new Request('https://andreeaandreicununie.netlify.app/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'sisilicafam', password: '212121' }),
+    }),
+    storage: createNetlifyBlobsStorage(legacyRawStore),
+    env: {},
+  });
+  assert.equal(migratedLogin.status, 200);
+  console.log('DEFAULT CREDENTIALS & MIGRATION TESTS PASSED!');
+}
